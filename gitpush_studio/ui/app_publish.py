@@ -11,8 +11,9 @@ from pathlib import Path
 from tkinter import messagebox
 
 from .. import APP_NAME
+from ..core.batch_ignore import KEPT_KEY, remember_kept
 from ..core.errors import StepError
-from ..core.fs import fmt_size, normalize_path
+from ..core.fs import fmt_size, folder_key, normalize_path
 from ..core.ignore import anchor_pattern, clean_patterns
 from ..core.publish import PublishJob
 from ..core.scan import scan_project, stats_lines
@@ -291,16 +292,31 @@ class PublishingMixin:
         self.controller.cancel()
 
     def on_review_ignored(self, job, patterns):
-        """La revisión excluyó rutas: se reflejan donde vive ese proyecto
-        (el perfil guardado y, si es el cargado, también el formulario)."""
-        if job.name and job.name in self.profiles:
-            prof = self.profiles[job.name]
-            lines = clean_patterns(prof.get("ignore", ""))
+        """La revisión (o la vista previa) dejó fuera rutas de un
+        proyecto: se apuntan donde vive ESE proyecto, buscándolo por su
+        CARPETA. Por el nombre no basta: en «Publicar varias carpetas» el
+        nombre es el del repositorio, y podía coincidir con el de un
+        perfil de OTRA carpeta (y acabar en su perfil y en el cuadro).
+
+          · lo ya decidido de esa carpeta: así «Publicar varias carpetas»
+            nunca pregunta si eso vuelve a publicarse;
+          · su perfil (el de «Publicar seleccionados»), si es de ella;
+          · el cuadro, si es la carpeta del formulario.
+        """
+        carpeta = folder_key(job.folder)
+        self.config_data[KEPT_KEY] = remember_kept(
+            self.config_data.get(KEPT_KEY), job.folder, patterns)
+        perfil = self.profiles.get(job.name) if job.name else None
+        if isinstance(perfil, dict) and carpeta \
+                and folder_key(perfil.get("folder") or "") == carpeta:
+            guardadas = perfil.get("ignore")
+            lines = clean_patterns(guardadas if isinstance(
+                guardadas, (str, list)) else "")
             new = [p for p in patterns if p not in lines]
             if new:
-                prof["ignore"] = "\n".join(lines + new)
-                self.save_config()
+                perfil["ignore"] = "\n".join(lines + new)
                 self.log(f"[{job.name}] Añadido al perfil: {', '.join(new)}",
                          "dim")
-        if not job.name or job.name == self.selected_profile:
+        self.save_config()
+        if carpeta and carpeta == folder_key(self.e_folder.get()):
             self.add_ignore_patterns(patterns)

@@ -26,6 +26,8 @@ import errno
 import json
 import os
 import shutil
+import stat
+import sys
 import tarfile
 import tempfile
 import time
@@ -162,6 +164,23 @@ _NAME_ERRORS = {errno.EINVAL, errno.ENAMETOOLONG, errno.EILSEQ,
 # Sin sitio donde escribir: reintentar no sirve de nada.
 _DISK_FULL = tuple(getattr(errno, n) for n in ("ENOSPC", "EROFS", "EDQUOT")
                    if hasattr(errno, n))
+# El código con el que Windows dice «ese nombre no vale» (lleva «?», «*»,
+# «"»…). No siempre llega traducido a uno de los errores de arriba.
+_WINDOWS_INVALID_NAME = 123
+
+
+def _is_name_error(error: OSError) -> bool:
+    """¿Falló por el NOMBRE de ese archivo, y no por el disco?
+
+    Un nombre imposible en este sistema no puede tirar la descarga
+    entera (se omite ese archivo y se sigue); un disco lleno o de solo
+    lectura, sí.
+    """
+    if error.errno in _NAME_ERRORS:
+        return True
+    en_windows = os.name == "nt"
+    codigo_de_windows = getattr(error, "winerror", 0)
+    return en_windows and codigo_de_windows == _WINDOWS_INVALID_NAME
 
 
 def extract(tar_path, target, strip_top=True, should_stop=None):
@@ -210,11 +229,7 @@ def extract(tar_path, target, strip_top=True, should_stop=None):
                 with origen, open(destino, "wb") as salida:
                     shutil.copyfileobj(origen, salida, CHUNK)
             except OSError as e:
-                # Un nombre imposible en este sistema (Windows no admite
-                # «:», «?»…) no puede tirar la descarga entera; un disco
-                # lleno o de solo lectura, sí.
-                if e.errno in _NAME_ERRORS or (
-                        os.name == "nt" and getattr(e, "winerror", 0) == 123):
+                if _is_name_error(e):
                     omitidos += 1
                     continue
                 raise
@@ -246,7 +261,8 @@ def fetch_snapshot(owner, repo, target, branch="", token="", opener=None,
     if target.exists() and any(target.iterdir()):
         return "skip", 0.0, "ya existía"
 
-    for intento in range(retries + 1):
+    intento = 0
+    while True:
         estado, error, limitado, transitorio, pedida = _intentar(
             owner, repo, target, branch, token, opener, timeout, on_bytes,
             should_stop)
@@ -254,17 +270,54 @@ def fetch_snapshot(owner, repo, target, branch="", token="", opener=None,
             # Solo una extracción completa queda marcada con su sha: con la
             # marca, «actualizar» da la carpeta por buena y no vuelve a bajar.
             write_marker(target, owner, repo, branch, sha)
-        if estado == "ok" or intento == retries or not transitorio:
+        if estado == "ok" or intento >= retries or not transitorio:
             return estado, time.time() - t0, error
         espera = max(3 * (intento + 1), pedida)
         if on_retry:
             on_retry(espera, limitado, error)
         sleep(espera)
-    return estado, time.time() - t0, error
+        intento += 1
 
 
-class _DestinoOcupado(Exception):
+class DestinoOcupado(Exception):
     """En la carpeta de destino apareció algo mientras se descargaba."""
+
+
+def remove_tree(path):
+    """Borra una carpeta temporal NUESTRA, también si dentro hay archivos
+    de solo lectura: en Windows git deja así sus paquetes, `rmtree` a
+    secas no puede con ellos y la carpeta se quedaría a medias."""
+    def writable_and_again(function, failed_path, _error):
+        try:
+            os.chmod(failed_path, stat.S_IWRITE)
+            function(failed_path)
+        except OSError:
+            pass
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=writable_and_again)
+    else:  # sin cubrir: Python anterior a 3.12 (lo ejecuta la suite en 3.9)
+        shutil.rmtree(path, onerror=writable_and_again)
+
+
+def put_in_place(temporal, target):
+    """Pone en `target` una carpeta ya completa (`temporal`, que está a
+    su lado) con un renombrado.
+
+    Una carpeta vacía en `target` se usa. Si hay CUALQUIER otra cosa
+    (algo que apareció mientras se descargaba: de otra descarga con el
+    mismo nombre, o tuyo), no se toca y se lanza `DestinoOcupado`."""
+    target = Path(target)
+    if target.exists() or target.is_symlink():
+        try:
+            target.rmdir()                  # solo si sigue vacía
+        except OSError:
+            raise DestinoOcupado() from None
+    try:
+        _rename(temporal, target)
+    except OSError:
+        if target.exists() or target.is_symlink():
+            raise DestinoOcupado() from None
+        raise
 
 
 def _rename(origen, destino, intentos=5, espera=0.2, sleep=time.sleep):
@@ -289,29 +342,19 @@ def _extract_into_place(tar_path, target, should_stop=None):
     Así un fallo no deja media instantánea, y no hace falta «limpiar» el
     destino después: lo que hubiera aparecido allí mientras se
     descargaba (un archivo tuyo) nunca se toca. Si el destino ya no está
-    vacío, no se coloca nada (`_DestinoOcupado`)."""
+    vacío, no se coloca nada (`DestinoOcupado`)."""
     target = Path(target)
     target.parent.mkdir(parents=True, exist_ok=True)
     temporal = Path(tempfile.mkdtemp(prefix=f".{target.name}.descargando-",
                                      dir=str(target.parent)))
     try:
         resultado = extract(tar_path, temporal, should_stop=should_stop)
-        if target.exists() or target.is_symlink():
-            try:
-                target.rmdir()                  # solo si sigue vacía
-            except OSError:
-                raise _DestinoOcupado() from None
-        try:
-            _rename(temporal, target)
-        except OSError:
-            if target.exists() or target.is_symlink():
-                raise _DestinoOcupado() from None
-            raise
+        put_in_place(temporal, target)
         temporal = None
         return resultado
     finally:
         if temporal is not None:
-            shutil.rmtree(temporal, ignore_errors=True)
+            remove_tree(temporal)
 
 
 def _intentar(owner, repo, target, branch, token, opener, timeout, on_bytes,
@@ -335,11 +378,13 @@ def _intentar(owner, repo, target, branch, token, opener, timeout, on_bytes,
                 return "ok", nota, False, False, 0.0
             except InterruptedError:
                 return "fail", "descarga detenida", False, False, 0.0
-            except _DestinoOcupado:
+            except DestinoOcupado:
                 return ("fail", "la carpeta de destino dejó de estar vacía "
                         "mientras se descargaba; no la toco", False, False,
                         0.0)
             except urllib.error.HTTPError as e:
+                # Responda lo que responda esta puerta, después se prueba
+                # la otra: lo que se cuenta al final es lo de la última.
                 error = _http_error(e.code)
                 limitado = e.code == 429
                 transitorio = limitado or e.code >= 500
@@ -348,8 +393,6 @@ def _intentar(owner, repo, target, branch, token, opener, timeout, on_bytes,
                     e.close()           # su conexión sigue abierta
                 except Exception:                           # noqa: BLE001
                     pass
-                if e.code in (401, 403, 404):
-                    continue            # prueba la otra puerta
             except OSError as e:
                 if getattr(e, "errno", None) in _DISK_FULL:
                     return ("fail", "No hay espacio (o permiso) para guardar "

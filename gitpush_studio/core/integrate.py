@@ -22,6 +22,19 @@ nunca pasaron por la vista previa ni por la revisión de secretos. Ahora:
 
 Lo que no llega de GitHub no se toca: tus cambios en otros archivos y
 tus archivos nuevos siguen exactamente igual, sin commit.
+
+Los submódulos (otro repositorio dentro del proyecto, que git guarda como
+un puntero) se tratan como hace git: si llega uno, se crea su carpeta
+vacía (su contenido es de ese otro repositorio, y no se descarga aquí).
+Sin esa carpeta, git lo vería «borrado» y la siguiente publicación lo
+quitaría de GitHub sin que nadie lo hubiera pedido. Una carpeta de
+submódulo con contenido nunca se borra ni se pisa: si GitHub pone un
+archivo en su sitio, es un choque y no se toca nada.
+
+Y nada se toca a través de un enlace: si una carpeta del proyecto es
+ahora un enlace simbólico a otra, lo que hay al otro lado no es de esta
+carpeta (para git está borrado). Lo que GitHub borró ahí no se borra, y
+lo que GitHub cambió o añadió ahí es un choque.
 """
 
 import os
@@ -32,7 +45,8 @@ from dataclasses import dataclass, field
 
 from .errors import StepError
 from .gitobj import null_oid
-from .safekeeping import (files_at_risk, git_dir, prune_empty_dirs,
+from .safekeeping import (CHANGED_WHILE_WORKING, files_at_risk, git_dir,
+                          inside_real_folders, prune_empty_dirs,
                           stat_signature)
 
 MERGE_MESSAGE = "Combinación con lo que había en GitHub"
@@ -79,6 +93,10 @@ class Plan:
     write: list = field(default_factory=list)       # rutas a escribir
     remove: list = field(default_factory=list)      # rutas a borrar
     combined: dict = field(default_factory=dict)    # ruta → sha combinado
+    # Carpetas vacías que crear (un submódulo que llega) y carpetas vacías
+    # que quitar (la de un submódulo que en GitHub pasó a ser un archivo).
+    make_dirs: list = field(default_factory=list)
+    clear_dirs: list = field(default_factory=list)
     overwritten: list = field(default_factory=list)  # gana GitHub
     conflicts: list = field(default_factory=list)   # (ruta, motivo)
     at_risk: list = field(default_factory=list)     # sin rastrear que se pisan
@@ -319,14 +337,20 @@ def _classify(git, folder, plan):
 
     # Estado del disco de lo que llega y que podrías haber tocado.
     revisar, enlaces, tipos = [], [], {}
+    carpetas = {}
     for c in plan.changes:
         ruta = os.path.join(raiz, c.path)
         try:
             info = os.lstat(ruta)
         except OSError:
             info = None
-        tipos[c.path] = info
         plan.seen[c.path] = stat_signature(info)
+        if info is not None and not inside_real_folders(raiz, c.path,
+                                                        carpetas):
+            # Se llega por un enlace: lo que hay al otro lado no es de
+            # esta carpeta. Como para git, aquí no hay nada.
+            info = None
+        tipos[c.path] = info
         if info is None or c.gitlink:
             continue
         if c.path in tocados or c.added:
@@ -342,7 +366,8 @@ def _classify(git, folder, plan):
     for c in plan.changes:
         info = tipos[c.path]
         if c.gitlink:
-            continue                       # solo índice: el submódulo es suyo
+            _classify_gitlink(plan, c, info, c.path in tocados, raiz)
+            continue
         tuyo_cambiado = c.path in tocados or (c.added and info is not None)
         if info is not None and stat.S_ISDIR(info.st_mode):
             if c.deleted:
@@ -399,10 +424,11 @@ def _classify(git, folder, plan):
     if a_combinar:
         _combine_text(git, folder, plan, a_combinar)
 
-    # Un archivo donde lo nuevo necesita una carpeta (salvo que ese
-    # archivo se vaya a borrar justo antes, sin cambios tuyos).
+    # Un archivo (o un enlace) donde lo nuevo necesita una carpeta, salvo
+    # que ese archivo se vaya a borrar justo antes, sin cambios tuyos.
+    # También para un submódulo que llega: hay que crear su carpeta.
     for c in plan.changes:
-        if c.deleted or c.gitlink:
+        if c.deleted:
             continue
         partes = c.path.split("/")
         for i in range(1, len(partes)):
@@ -414,7 +440,9 @@ def _classify(git, folder, plan):
             except OSError:
                 break
             if not stat.S_ISDIR(info.st_mode):
-                plan.conflicts.append((c.path, f"«{tramo}» es un archivo en tu "
+                que = ("un enlace" if stat.S_ISLNK(info.st_mode)
+                       else "un archivo")
+                plan.conflicts.append((c.path, f"«{tramo}» es {que} en tu "
                                                "carpeta y en GitHub una "
                                                "carpeta"))
                 break
@@ -423,6 +451,53 @@ def _classify(git, folder, plan):
     # llega un archivo es un choque, arriba), así que un repositorio
     # anidado no corre peligro.
     plan.at_risk = files_at_risk(git, folder, plan.tree, strict=False)
+
+
+def _empty_dir(ruta):
+    """¿Es una carpeta sin nada dentro? (Si no se puede mirar, no.)"""
+    try:
+        with os.scandir(ruta) as entradas:
+            return next(entradas, None) is None
+    except OSError:
+        return False
+
+
+def _classify_gitlink(plan, c, info, tocado, raiz):
+    """Un cambio en el que interviene un submódulo (antes, después o las
+    dos veces). Su contenido es de otro repositorio y aquí no se toca:
+    solo se prepara el sitio, como hace git, o se declara el choque.
+
+    `tocado`: la ruta tiene diferencias tuyas (según `git status`).
+    """
+    es_carpeta = info is not None and stat.S_ISDIR(info.st_mode)
+    if c.new_mode == GITLINK:
+        # Llega un submódulo (o cambia su puntero).
+        if info is None:
+            plan.make_dirs.append(c.path)      # su carpeta, vacía
+        elif es_carpeta:
+            pass                               # ya tiene su sitio
+        elif c.old_mode not in (ABSENT, GITLINK) and not tocado:
+            # Un archivo que tenías sin cambios y que en GitHub pasó a ser
+            # un submódulo: se quita (está en tu último commit) y se deja
+            # la carpeta.
+            plan.remove.append(c.path)
+            plan.make_dirs.append(c.path)
+        else:
+            plan.conflicts.append((c.path, "en GitHub es un submódulo y en "
+                                           "tu carpeta hay un archivo tuyo"))
+        return
+    # Era un submódulo y en GitHub ya no lo es.
+    if c.deleted:
+        return                 # su carpeta, si la tienes, se queda como está
+    if info is None:
+        plan.write.append(c.path)
+    elif es_carpeta and _empty_dir(os.path.join(raiz, c.path)):
+        plan.clear_dirs.append(c.path)
+        plan.write.append(c.path)
+    else:
+        plan.conflicts.append((c.path, "en GitHub es un archivo y en tu "
+                                       "carpeta sigue habiendo algo del "
+                                       "submódulo"))
 
 
 def _combine_text(git, folder, plan, cambios):
@@ -522,7 +597,12 @@ def execute(git, folder, plan, identity=None, guard=None):
         guard.verify()
 
     raiz = os.fspath(folder)
-    # 2. Lo que GitHub borró y tú no tocaste.
+    # 2. Lo que GitHub borró y tú no tocaste. Antes de borrar el primero
+    #    se comprueba que a ninguno se llega por un enlace (una carpeta
+    #    cambiada por un enlace después de preparar el plan).
+    for rel in plan.remove:
+        if not inside_real_folders(raiz, rel):
+            raise StepError(CHANGED_WHILE_WORKING.format(rel))
     quitados = []
     for rel in plan.remove:
         try:
@@ -530,7 +610,11 @@ def execute(git, folder, plan, identity=None, guard=None):
             quitados.append(rel)
         except FileNotFoundError:
             pass
+        except OSError as error:
+            raise StepError(_cannot_remove(rel, error, len(quitados))) \
+                from None
     prune_empty_dirs(folder, quitados)
+    _prepare_dirs(raiz, plan)
 
     # 3. El índice: lo que llega queda como la versión nueva; lo demás
     #    (tus cambios en otros archivos) no se toca.
@@ -560,6 +644,34 @@ def execute(git, folder, plan, identity=None, guard=None):
     git.run(["update-index", "-q", "--refresh"], cwd=folder, check=False,
             echo=False)
     return destino
+
+
+def _cannot_remove(rel, error, done):
+    """El mensaje cuando el sistema no deja borrar algo que en GitHub ya
+    no está (en Windows: abierto en otro programa, o de solo lectura)."""
+    ya = (f" Lo que ya había quitado ({done}) sigue en tu última versión."
+          if done else "")
+    return (f"No pude borrar «{rel}», que en GitHub ya no está "
+            f"({error.strerror or error}). ¿Está abierto en otro programa? "
+            "Ciérralo y vuelve a traer los cambios: se seguirá donde se "
+            f"quedó.{ya} El resto de la carpeta está como estaba.")
+
+
+def _prepare_dirs(raiz, plan):
+    """Las carpetas de los submódulos: quita la vacía donde ahora va un
+    archivo y crea la del que llega. Solo carpetas vacías: `rmdir` no
+    borra nada que tenga contenido (si ya no está vacía, se para aquí,
+    antes de tocar el índice)."""
+    for rel in plan.clear_dirs:
+        try:
+            os.rmdir(os.path.join(raiz, rel))
+        except FileNotFoundError:
+            pass
+        except OSError:
+            raise StepError(f"«{rel}» dejó de estar vacía mientras preparaba "
+                            "la operación. Vuelve a comprobar.") from None
+    for rel in plan.make_dirs:
+        os.makedirs(os.path.join(raiz, rel), exist_ok=True)
 
 
 def _checkout_blobs(git, folder, entradas):

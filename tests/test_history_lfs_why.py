@@ -129,7 +129,7 @@ class LfsTests(RepoCase):
         write(self.repo, "datos/enorme.bin", os.urandom(4096))
         tracked, problems = lfs.track(str(self.repo), ["datos/enorme.bin"])
         self.assertEqual((tracked, problems), (["datos/enorme.bin"], []))
-        attributes = (self.repo / ".gitattributes").read_text()
+        attributes = (self.repo / ".gitattributes").read_text(encoding="utf-8")
         self.assertIn("datos/enorme.bin filter=lfs", attributes)
         self.assertEqual(lfs.lfs_tracked(Git(), str(self.repo),
                                          ["datos/enorme.bin", "a.txt"]),
@@ -139,13 +139,13 @@ class LfsTests(RepoCase):
         write(self.repo, "enorme.bin", os.urandom(4096))
         write(self.repo, "otro.bin", os.urandom(4096))
         commit_all(self.repo)
-        config_before = (self.repo / ".git" / "config").read_text()
+        config_before = (self.repo / ".git" / "config").read_text(encoding="utf-8")
         tracked, problems = lfs.track(str(self.repo),
                                       ["enorme.bin", "nuevo.bin"])
         self.assertEqual(tracked, [])
         self.assertEqual([p for p, _why in problems], ["enorme.bin"])
         self.assertFalse((self.repo / ".gitattributes").exists())
-        self.assertEqual((self.repo / ".git" / "config").read_text(),
+        self.assertEqual((self.repo / ".git" / "config").read_text(encoding="utf-8"),
                          config_before)
 
     def test_without_git_lfs_it_says_so(self):
@@ -216,7 +216,7 @@ class WhyTests(RepoCase):
 
     def test_global_exclusions(self):
         global_file = self.tmp / "ignore-global"
-        global_file.write_text("*.bak\n")
+        global_file.write_text("*.bak\n", encoding="utf-8")
         git(self.repo, "config", "core.excludesFile", str(global_file))
         write(self.repo, "copia.bak", "x\n")
         answer = explain(str(self.repo), "copia.bak")

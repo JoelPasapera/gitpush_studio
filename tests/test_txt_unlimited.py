@@ -748,7 +748,7 @@ class StoppingWorksEverywhere(unittest.TestCase):
         self.assertIn("No se ha subido nada", r.message)
         import subprocess
         ramas = subprocess.run(["git", "-C", bare, "branch", "-a"],
-                               capture_output=True, text=True).stdout
+                               capture_output=True, text=True, encoding="utf-8").stdout
         self.assertEqual(ramas.strip(), "")
 
     def test_the_publish_log_says_how_much_is_written(self):

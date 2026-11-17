@@ -23,7 +23,9 @@ La lista solo CRECE, salvo que se pida lo contrario (`release`):
 publicar varios proyectos con el cuadro de otro, o abrir la carpeta sin
 su perfil, nunca puede volver a publicar lo que ya estaba fuera. Volver
 a publicar algo es una decisión explícita: quitarlo del cuadro, que al
-abrir el proyecto enseña lo que ya tiene excluido, y publicar.
+abrir el proyecto enseña lo que ya tiene excluido, y publicar (en
+«Publicar varias carpetas», además, se pregunta antes: ver
+`batch_ignore`).
 """
 
 import os
@@ -154,18 +156,29 @@ def _leer(ruta):
     except FileNotFoundError:
         return ""
     except OSError as e:
-        raise StepError(f"No pude leer la lista privada de git ({e}).") \
-            from None
+        raise StepError(
+            "No pude leer la lista privada de git, donde está lo que no "
+            f"se publica ({e.strerror or e}). No sigo: sin ella se subiría "
+            "lo que tenías excluido. Comprueba que «.git/info/exclude» se "
+            "puede abrir y vuelve a intentarlo.") from None
 
 
-def read_private(folder, git=None):
-    """La lista privada de `folder` (vacía si no es repositorio)."""
+def read_private(folder, git=None, strict=False):
+    """La lista privada de `folder` (vacía si no es repositorio).
+
+    Si el archivo existe pero no se deja leer, devuelve la lista vacía
+    (para enseñar el cuadro basta), salvo con `strict`: entonces lanza
+    StepError. Quien va a PUBLICAR lee con `strict`: si la lista no se
+    puede leer, git tampoco la leerá, y subiría todo lo que excluía.
+    """
     ruta = exclude_path(folder, git)
     if ruta is None:
         return EMPTY
     try:
         return split_block(_leer(ruta))[1]
     except StepError:
+        if strict:
+            raise
         return EMPTY
 
 

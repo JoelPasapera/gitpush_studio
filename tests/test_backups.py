@@ -171,7 +171,7 @@ class BackupIsExactAndInvisible(unittest.TestCase):
         for nombre in ("pre-commit", "commit-msg", "post-commit",
                        "post-checkout", "prepare-commit-msg"):
             h = hooks / nombre
-            h.write_text(f"#!/bin/sh\necho {nombre} >> '{marca}'\nexit 1\n")
+            h.write_text(f"#!/bin/sh\necho {nombre} >> '{marca}'\nexit 1\n", encoding="utf-8")
             h.chmod(0o755)
         # Firmar siempre, con un programa de firma que falla.
         firma_que_falla(self.repo)
@@ -291,7 +291,7 @@ class OnlyWhatIsSavedIsDeleted(unittest.TestCase):
                                       "despues.txt"])
         self.assertEqual(borradas, ["igual.txt"])
         self.assertEqual(sorted(conservadas), ["cambia.txt", "despues.txt"])
-        self.assertEqual((self.repo / "cambia.txt").read_text(), "después\n")
+        self.assertEqual((self.repo / "cambia.txt").read_text(encoding="utf-8"), "después\n")
 
     def test_emptied_folders_go_away_but_never_the_project(self):
         write(self.repo, "d/e/f.txt", "F\n")
@@ -380,9 +380,9 @@ class SyncKeepsEverything(unittest.TestCase):
                 padres = git(self.pc2, "rev-list", "--parents", "-n1",
                              "HEAD").split()
                 self.assertEqual(len(padres), 3, "no es una combinación")
-                self.assertEqual((self.pc2 / "c.txt").read_text(),
+                self.assertEqual((self.pc2 / "c.txt").read_text(encoding="utf-8"),
                                  "C de GitHub\n")
-                self.assertEqual((self.pc2 / "local.txt").read_text(),
+                self.assertEqual((self.pc2 / "local.txt").read_text(encoding="utf-8"),
                                  "commit local sin publicar\n")
                 self.assertEqual(mio.read_text(encoding="utf-8"),
                                  "sin guardar\n")
@@ -392,7 +392,7 @@ class SyncKeepsEverything(unittest.TestCase):
                                              "HEAD"))
 
     def test_an_ignored_file_that_github_also_has_is_saved_exactly(self):
-        (self.pc2 / ".git" / "info" / "exclude").write_text("config.env\n")
+        (self.pc2 / ".git" / "info" / "exclude").write_text("config.env\n", encoding="utf-8")
         write(self.pc2, "config.env", b"MIS=CLAVES\r\n")
         write(self.pc1, "config.env", "DE=GITHUB\n")
         self.publish_pc1()
@@ -407,14 +407,14 @@ class SyncKeepsEverything(unittest.TestCase):
                          b"MIS=CLAVES\r\n")
 
     def test_mirror_keeps_ignored_files_nobody_needs(self):
-        (self.pc2 / ".git" / "info" / "exclude").write_text("*.log\n")
+        (self.pc2 / ".git" / "info" / "exclude").write_text("*.log\n", encoding="utf-8")
         write(self.pc2, "notas.log", "mías\n")
         write(self.pc2, "extra.txt", "E\n")
         write(self.pc1, "a.txt", "nuevo\n")
         self.publish_pc1()
         r = sync.apply(self.pc2, self.bare, mode="mirror")
         self.assertEqual(r.status, "ok", r.message)
-        self.assertEqual((self.pc2 / "notas.log").read_text(), "mías\n")
+        self.assertEqual((self.pc2 / "notas.log").read_text(encoding="utf-8"), "mías\n")
         self.assertFalse((self.pc2 / "extra.txt").exists())
         self.assertEqual(show(self.pc2, r.backup_branch, "extra.txt"),
                          b"E\n")
@@ -469,7 +469,7 @@ class SyncKeepsEverything(unittest.TestCase):
     def test_half_finished_git_operations_are_left_alone(self):
         foto = snapshot(self.pc2)
         merge_head = self.pc2 / ".git" / "MERGE_HEAD"
-        merge_head.write_text(rev(self.pc2) + "\n")
+        merge_head.write_text(rev(self.pc2) + "\n", encoding="utf-8")
         for modo in ("merge", "mirror"):
             r = sync.apply(self.pc2, self.bare, mode=modo)
             self.assertEqual(r.status, "error")
@@ -494,7 +494,7 @@ class SyncKeepsEverything(unittest.TestCase):
             if es_carpeta:
                 marca.mkdir()
             else:
-                marca.write_text(rev(self.pc2) + "\n")
+                marca.write_text(rev(self.pc2) + "\n", encoding="utf-8")
             try:
                 for modo in ("merge", "mirror"):
                     r = sync.apply(self.pc2, self.bare, mode=modo)
@@ -545,7 +545,7 @@ class SyncKeepsEverything(unittest.TestCase):
         self.assertEqual(snapshot(self.pc2), foto)
 
     def test_mirror_saves_an_ignored_file_it_overwrites(self):
-        (self.pc2 / ".git" / "info" / "exclude").write_text("config.env\n")
+        (self.pc2 / ".git" / "info" / "exclude").write_text("config.env\n", encoding="utf-8")
         write(self.pc2, "config.env", b"MIS=CLAVES\r\n")
         write(self.pc1, "config.env", "DE=GITHUB\n")
         self.publish_pc1()
@@ -561,7 +561,7 @@ class SyncKeepsEverything(unittest.TestCase):
         info = "".join(f"100644 {sha} {n}\tb.txt\n" for n in (1, 2, 3))
         subprocess.run(["git", "update-index", "--index-info"],
                        cwd=str(self.pc2), input="0 " + "0" * 40 + "\tb.txt\n"
-                       + info, text=True, check=True)
+                       + info, text=True, check=True, encoding="utf-8")
         r = sync.apply(self.pc2, self.bare, mode="mirror")
         self.assertEqual(r.status, "error")
         self.assertIn("conflictos", r.message)
@@ -584,7 +584,7 @@ class RestoringKeepsEverything(unittest.TestCase):
         write(self.repo, "a.txt", "v2\n")
         write(self.repo, "c.txt", "C\n")
         self.v2 = commit(self.repo, "v2")
-        (self.repo / ".git" / "info" / "exclude").write_text("*.env\n")
+        (self.repo / ".git" / "info" / "exclude").write_text("*.env\n", encoding="utf-8")
         self.g = Git()
 
     def tearDown(self):
@@ -603,8 +603,8 @@ class RestoringKeepsEverything(unittest.TestCase):
         r = history.restore(self.repo, rama)
         self.assertEqual(r.status, "ok", r.message)
         self.assertEqual((self.repo / "a.txt").read_bytes(), b"mi version\r\n")
-        self.assertEqual((self.repo / "nuevo.txt").read_text(), "N\n")
-        self.assertEqual((self.repo / "claves.env").read_text(), "CLAVE=1\n")
+        self.assertEqual((self.repo / "nuevo.txt").read_text(encoding="utf-8"), "N\n")
+        self.assertEqual((self.repo / "claves.env").read_text(encoding="utf-8"), "CLAVE=1\n")
         self.assertFalse((self.repo / "posterior.txt").exists())
         # …sin commit: la rama sigue donde estaba, lo ignorado sigue
         # ignorado y nada queda preparado para publicarse a escondidas.
@@ -624,11 +624,11 @@ class RestoringKeepsEverything(unittest.TestCase):
         shutil.rmtree(self.repo / "d")
         write(self.repo, "d", "ahora soy un archivo\n")
         # Ignorado: no sale entre lo «no rastreado»; solo estorba.
-        with open(self.repo / ".git" / "info" / "exclude", "a") as fh:
+        with open(self.repo / ".git" / "info" / "exclude", "a", encoding="utf-8") as fh:
             fh.write("/d\n")
         r = history.restore(self.repo, rama)
         self.assertEqual(r.status, "ok", r.message)
-        self.assertEqual((self.repo / "d" / "x.txt").read_text(), "X\n")
+        self.assertEqual((self.repo / "d" / "x.txt").read_text(encoding="utf-8"), "X\n")
         # Lo que estorbaba está en la copia de justo antes.
         self.assertEqual(show(self.repo, r.backup_branch, "d"),
                          b"ahora soy un archivo\n")
@@ -719,7 +719,7 @@ class ChangesDuringTheOperationAreNeverLost(unittest.TestCase):
                         lambda: write(self.pc2, "a.txt", "editado\n")):
             r = sync.apply(self.pc2, self.bare, mode="mirror")
         self.assert_stopped(r, antes)
-        self.assertEqual((self.pc2 / "a.txt").read_text(), "editado\n")
+        self.assertEqual((self.pc2 / "a.txt").read_text(encoding="utf-8"), "editado\n")
 
     def test_mirror_stops_if_a_file_only_you_have_changes(self):
         """Lo que solo tienes tú (no está en GitHub) también desaparece
@@ -731,7 +731,7 @@ class ChangesDuringTheOperationAreNeverLost(unittest.TestCase):
                         lambda: write(self.pc2, "solo-mio.txt", "editado\n")):
             r = sync.apply(self.pc2, self.bare, mode="mirror")
         self.assert_stopped(r, antes)
-        self.assertEqual((self.pc2 / "solo-mio.txt").read_text(),
+        self.assertEqual((self.pc2 / "solo-mio.txt").read_text(encoding="utf-8"),
                          "editado\n")
 
     @unittest.skipUnless(POSIX, "la fecha de cambio (ctime) es de POSIX")
@@ -759,7 +759,7 @@ class ChangesDuringTheOperationAreNeverLost(unittest.TestCase):
                         lambda: write(self.pc2, "nuevo.txt", "recién\n")):
             r = sync.apply(self.pc2, self.bare, mode="mirror")
         self.assert_stopped(r, antes)
-        self.assertEqual((self.pc2 / "nuevo.txt").read_text(), "recién\n")
+        self.assertEqual((self.pc2 / "nuevo.txt").read_text(encoding="utf-8"), "recién\n")
 
     def test_combining_stops_if_an_incoming_file_changes(self):
         write(self.pc2, "c.txt", "mío\n")           # obliga a hacer copia
@@ -768,8 +768,8 @@ class ChangesDuringTheOperationAreNeverLost(unittest.TestCase):
                         lambda: write(self.pc2, "b.txt", "lo edito ya\n")):
             r = sync.apply(self.pc2, self.bare, mode="merge")
         self.assert_stopped(r, antes)
-        self.assertEqual((self.pc2 / "b.txt").read_text(), "lo edito ya\n")
-        self.assertEqual((self.pc2 / "c.txt").read_text(), "mío\n")
+        self.assertEqual((self.pc2 / "b.txt").read_text(encoding="utf-8"), "lo edito ya\n")
+        self.assertEqual((self.pc2 / "c.txt").read_text(encoding="utf-8"), "mío\n")
 
     def test_combining_ignores_edits_to_files_it_does_not_touch(self):
         write(self.pc2, "c.txt", "mío\n")
@@ -777,9 +777,9 @@ class ChangesDuringTheOperationAreNeverLost(unittest.TestCase):
                         lambda: write(self.pc2, "c.txt", "sigo escribiendo\n")):
             r = sync.apply(self.pc2, self.bare, mode="merge")
         self.assertEqual(r.status, "ok", r.message)
-        self.assertEqual((self.pc2 / "c.txt").read_text(),
+        self.assertEqual((self.pc2 / "c.txt").read_text(encoding="utf-8"),
                          "sigo escribiendo\n")
-        self.assertEqual((self.pc2 / "b.txt").read_text(),
+        self.assertEqual((self.pc2 / "b.txt").read_text(encoding="utf-8"),
                          "b.txt de GitHub\n")
 
     def test_restoring_a_version_stops_if_a_file_changes(self):
@@ -792,7 +792,7 @@ class ChangesDuringTheOperationAreNeverLost(unittest.TestCase):
                         lambda: write(self.pc2, "c.txt", "mío y más\n")):
             r = history.restore_version(self.pc2, primera)
         self.assert_stopped(r, antes)
-        self.assertEqual((self.pc2 / "c.txt").read_text(), "mío y más\n")
+        self.assertEqual((self.pc2 / "c.txt").read_text(encoding="utf-8"), "mío y más\n")
 
     def test_recovering_a_backup_stops_if_a_file_it_would_overwrite_changes(self):
         write(self.pc2, "a.txt", "versión del respaldo\n")
@@ -803,7 +803,7 @@ class ChangesDuringTheOperationAreNeverLost(unittest.TestCase):
                         lambda: write(self.pc2, "a.txt", "y la de después\n")):
             r = history.restore(self.pc2, rama)
         self.assert_stopped(r, antes)
-        self.assertEqual((self.pc2 / "a.txt").read_text(),
+        self.assertEqual((self.pc2 / "a.txt").read_text(encoding="utf-8"),
                          "y la de después\n")
 
     def test_combining_stops_if_your_branch_moves(self):
@@ -826,7 +826,7 @@ class ChangesDuringTheOperationAreNeverLost(unittest.TestCase):
                         lambda: write(self.pc2, "u.txt", "editado\n")):
             r = sync.apply(self.pc2, self.bare, mode="mirror")
         self.assertEqual(r.status, "ok", r.message)
-        self.assertEqual((self.pc2 / "u.txt").read_text(), "editado\n")
+        self.assertEqual((self.pc2 / "u.txt").read_text(encoding="utf-8"), "editado\n")
         self.assertIn("no se borraron", r.message)
 
     def test_restoring_keeps_an_untracked_file_that_changed_after_the_backup(self):
@@ -835,7 +835,7 @@ class ChangesDuringTheOperationAreNeverLost(unittest.TestCase):
                         lambda: write(self.pc2, "u.txt", "editado\n")):
             r = history.restore_version(self.pc2, rev(self.pc2))
         self.assertEqual(r.status, "ok", r.message)
-        self.assertEqual((self.pc2 / "u.txt").read_text(), "editado\n")
+        self.assertEqual((self.pc2 / "u.txt").read_text(encoding="utf-8"), "editado\n")
         self.assertIn("no se quitaron", r.message)
 
     def test_updating_a_download_rechecks_after_downloading(self):
@@ -851,7 +851,7 @@ class ChangesDuringTheOperationAreNeverLost(unittest.TestCase):
         estado, _, mensaje = update_clone(GitConEditor(), self.pc2)
         self.assertEqual(estado, "skip", mensaje)
         self.assertEqual(rev(self.pc2), antes)
-        self.assertEqual((self.pc2 / "a.txt").read_text(),
+        self.assertEqual((self.pc2 / "a.txt").read_text(encoding="utf-8"),
                          "editado mientras bajaba\n")
 
 
@@ -868,8 +868,8 @@ def nested_repo(folder, rel):
         test.assertTrue((sub / ".git").is_dir(),
                         f"se borró el repositorio anidado «{rel}»")
         test.assertEqual(rev(sub), cabeza)
-        test.assertEqual((sub / "dato.txt").read_text(), "SECRETO\n")
-        test.assertEqual((sub / "borrador.txt").read_text(), "SIN COMMIT\n")
+        test.assertEqual((sub / "dato.txt").read_text(encoding="utf-8"), "SECRETO\n")
+        test.assertEqual((sub / "borrador.txt").read_text(encoding="utf-8"), "SIN COMMIT\n")
     return intacto
 
 
@@ -885,7 +885,7 @@ def tree_with(repo, entradas):
                            check=True, capture_output=True)
         return subprocess.run(["git", "write-tree"], cwd=str(repo), env=env,
                               check=True, capture_output=True,
-                              text=True).stdout.strip()
+                              text=True, encoding="utf-8").stdout.strip()
     finally:
         if indice.exists():
             indice.unlink()
@@ -909,7 +909,7 @@ class NestedRepositoriesAreNeverWiped(unittest.TestCase):
         # repositorio (ignorado, como suele estarlo).
         write(self.pc1, "vendor", "archivo de GitHub\n")
         self.publish(self.pc1)
-        (self.pc2 / ".git" / "info" / "exclude").write_text("vendor/\n")
+        (self.pc2 / ".git" / "info" / "exclude").write_text("vendor/\n", encoding="utf-8")
         self.intacto = nested_repo(self.pc2, "vendor")
 
     def tearDown(self):
@@ -988,7 +988,7 @@ class NestedRepositoriesAreNeverWiped(unittest.TestCase):
         rama = Git().backup(repo)                 # apunta a ese commit
         git(repo, "rm", "-q", "vendor")
         commit(repo, "sin vendor")
-        (repo / ".git" / "info" / "exclude").write_text("vendor/\n")
+        (repo / ".git" / "info" / "exclude").write_text("vendor/\n", encoding="utf-8")
         intacto = nested_repo(repo, "vendor")
         antes, foto = rev(repo), snapshot(repo)
         r = history.restore_version(repo, con_archivo)
@@ -1025,7 +1025,7 @@ class NestedRepositoriesAreNeverWiped(unittest.TestCase):
         # enlace a una carpeta (git lo borraría igual: cuenta).
         write(repo, "d/a.txt", "A\n")
         write(repo, "d/hondo/b.env", "CLAVE=1\n")
-        (repo / ".git" / "info" / "exclude").write_text("*.env\n")
+        (repo / ".git" / "info" / "exclude").write_text("*.env\n", encoding="utf-8")
         os.symlink(str(self.tmp), str(repo / "d" / "enlace"))
         # «t»: rastreado como archivo, hoy es una carpeta con algo dentro.
         (repo / "t").unlink()
@@ -1090,7 +1090,7 @@ class GitObjectIdsMatchGit(unittest.TestCase):
                 f.write_bytes(datos)
                 esperado = subprocess.run(
                     ["git", "hash-object", "--no-filters", str(f)],
-                    capture_output=True, text=True).stdout.strip()
+                    capture_output=True, text=True, encoding="utf-8").stdout.strip()
                 self.assertEqual(blob_id(datos), esperado)
                 self.assertEqual(file_blob_id(str(f)), esperado)
             if POSIX:

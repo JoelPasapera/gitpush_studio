@@ -209,7 +209,7 @@
  },
  {
   "file": "gitpush_studio/core/integrate.py",
-  "old": "                plan.conflicts.append((c.path, f\"«{tramo}» es un archivo en tu \"\n                                               \"carpeta y en GitHub una \"\n                                               \"carpeta\"))\n",
+  "old": "                plan.conflicts.append((c.path, f\"«{tramo}» es {que} en tu \"\n                                               \"carpeta y en GitHub una \"\n                                               \"carpeta\"))\n",
   "new": "                pass\n",
   "desc": "combinar: archivo donde hace falta carpeta",
   "tests": [
@@ -217,7 +217,8 @@
    "tests.test_backups",
    "tests.test_safety",
    "tests.test_flow",
-   "tests.test_update"
+   "tests.test_update",
+   "tests.test_through_links"
   ]
  },
  {
@@ -564,8 +565,8 @@
  },
  {
   "file": "gitpush_studio/core/publish.py",
-  "old": "        ctx.run(LITERAL + [\"rm\", \"-r\", \"--cached\", \"--ignore-unmatch\", \"--\",\n",
-  "new": "        ctx.run([\"rm\", \"-r\", \"--cached\", \"--ignore-unmatch\", \"--\",\n",
+  "old": "        p = ctx.run(LITERAL + [\"rm\", \"-r\", \"--cached\", \"--ignore-unmatch\",\n",
+  "new": "        p = ctx.run([\"rm\", \"-r\", \"--cached\", \"--ignore-unmatch\",\n",
   "desc": "untrack: rutas como patrones",
   "tests": [
    "-f",
@@ -646,13 +647,14 @@
  },
  {
   "file": "gitpush_studio/core/snapshot.py",
-  "old": "                target.rmdir()                  # solo si sigue vacía\n",
-  "new": "                shutil.rmtree(target)\n",
+  "old": "            target.rmdir()                  # solo si sigue vacía\n",
+  "new": "            shutil.rmtree(target)\n",
   "desc": "instantánea: vacía el destino ocupado",
   "tests": [
    "-f",
    "tests.test_snapshot",
-   "tests.test_update"
+   "tests.test_update",
+   "tests.test_clone_safety"
   ]
  },
  {
@@ -741,8 +743,8 @@
  },
  {
   "file": "gitpush_studio/core/publish.py",
-  "old": "                return os.path.lexists(tramo)\n",
-  "new": "                return False\n",
+  "old": "            return os.path.lexists(tramo)\n",
+  "new": "            return False\n",
   "desc": "mantener borrado: no ve el archivo que estorba",
   "tests": [
    "-f",
@@ -1117,8 +1119,8 @@
  },
  {
   "file": "gitpush_studio/ui/dialogs/batch.py",
-  "old": "                         on_toggle=lambda: not self._busy())\n",
-  "new": "                         on_toggle=lambda: True)\n",
+  "old": "                         on_toggle=lambda: not self._busy(),\n",
+  "new": "                         on_toggle=lambda: True,\n",
   "desc": "lote: las casillas cambian mientras se prepara",
   "tests": [
    "-f",
@@ -1550,8 +1552,8 @@
  },
  {
   "file": "gitpush_studio/core/publish.py",
-  "old": "    patrones = list(ctx.private.all)\n    if not patrones:\n        return []\n    casan = ",
-  "new": "    return []\n    patrones = list(ctx.private.all)\n    if not patrones:\n        return []\n    casan = ",
+  "old": "    patrones = list(ctx.private.all)\n    if not patrones:\n        return []\n    pregunta = ",
+  "new": "    return []\n    patrones = list(ctx.private.all)\n    if not patrones:\n        return []\n    pregunta = ",
   "desc": "excluir: un «!» del .gitignore cuela lo que el cuadro excluye",
   "tests": [
    "-f",
@@ -2922,6 +2924,787 @@
    "-f",
    "tests.test_ghsched",
    "tests.test_ghdump"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/batch.py",
+  "old": "        job.ignore = _sin_repetir(list(job.ignore) + list(e.ignore))\n",
+  "new": "        job.ignore = _sin_repetir(list(job.ignore))\n",
+  "desc": "lote: lo que un proyecto deja fuera en su perfil se publica",
+  "tests": [
+   "-f",
+   "tests.test_batch",
+   "tests.test_ui_headless"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/batch.py",
+  "old": "        job.release = list(e.release)\n",
+  "new": "        job.release = []\n",
+  "desc": "lote: lo que se pidió volver a publicar sigue fuera",
+  "tests": [
+   "-f",
+   "tests.test_batch",
+   "tests.test_ui_headless"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/batch_ignore.py",
+  "old": "            pedidos = set(comunes) | set(own) \\\n                | set(kept_patterns(kept, folder))\n",
+  "new": "            pedidos = set(comunes) | set(own)\n",
+  "desc": "lote: lo ya decidido se vuelve a preguntar cada vez",
+  "tests": [
+   "-f",
+   "tests.test_batch",
+   "tests.test_ui_headless"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/batch_ignore.py",
+  "old": "            pedidos = set(comunes) | set(own) \\\n",
+  "new": "            pedidos = set(comunes) \\\n",
+  "desc": "lote: lo que pide el perfil de un proyecto se ofrece para volver a publicar",
+  "tests": [
+   "-f",
+   "tests.test_batch",
+   "tests.test_ui_headless"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/batch_ignore.py",
+  "old": "            candidates = [p for p in excluded\n                          if p in liberadas and p not in comunes]\n",
+  "new": "            candidates = [p for p in excluded if p not in comunes]\n",
+  "desc": "lote: del proyecto del formulario se ofrece volver a publicar lo que nunca se quitó del cuadro",
+  "tests": [
+   "-f",
+   "tests.test_batch",
+   "tests.test_ui_headless"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/batch_ignore.py",
+  "old": "        if clave == clave_formulario:\n            own: List[str] = []\n",
+  "new": "        if False:\n            own: List[str] = []\n",
+  "desc": "lote: el perfil viejo del proyecto del formulario deshace lo que quitaste del cuadro",
+  "tests": [
+   "-f",
+   "tests.test_batch",
+   "tests.test_ui_headless"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/batch_ignore.py",
+  "old": "        if not isinstance(carpeta, str) or folder_key(carpeta) != clave:\n            continue\n",
+  "new": "        if not isinstance(carpeta, str):\n            continue\n",
+  "desc": "lote: un proyecto se queda con lo que ignoran los perfiles de otras carpetas",
+  "tests": [
+   "-f",
+   "tests.test_batch",
+   "tests.test_ui_headless"
+  ]
+ },
+ {
+  "file": "gitpush_studio/ui/dialogs/batch.py",
+  "old": "            for e, candidatas in dudas:\n                e.release = tuple(candidatas)\n            return\n",
+  "new": "            return\n",
+  "desc": "lote: al responder «sí» no vuelve a publicarse nada",
+  "tests": [
+   "-f",
+   "tests.test_ui_headless"
+  ]
+ },
+ {
+  "file": "gitpush_studio/ui/dialogs/batch.py",
+  "old": "            APP_NAME, describe_candidates([(e.label, c) for e, c in dudas]),\n            default=\"no\")\n",
+  "new": "            APP_NAME, describe_candidates([(e.label, c) for e, c in dudas]))\n",
+  "desc": "lote: volver a publicar va por defecto (un Enter lo sube)",
+  "tests": [
+   "-f",
+   "tests.test_ui_headless"
+  ]
+ },
+ {
+  "file": "gitpush_studio/ui/dialogs/batch.py",
+  "old": "        if not dudas:\n            return\n        volver = messagebox.askyesno(\n",
+  "new": "        if True:\n            return\n        volver = messagebox.askyesno(\n",
+  "desc": "lote: lo que quitaste del cuadro nunca vuelve a publicarse (ni se pregunta)",
+  "tests": [
+   "-f",
+   "tests.test_ui_headless"
+  ]
+ },
+ {
+  "file": "gitpush_studio/ui/dialogs/batch.py",
+  "old": "                guardado = remember_kept(guardado, e.folder, candidatas)\n",
+  "new": "                pass\n",
+  "desc": "lote: tras responder «no» se vuelve a preguntar cada vez",
+  "tests": [
+   "-f",
+   "tests.test_ui_headless"
+  ]
+ },
+ {
+  "file": "gitpush_studio/ui/dialogs/batch.py",
+  "old": "        if al_cuadro:\n            app.add_ignore_patterns(al_cuadro, note=\"Siguen fuera (vuelven \"\n",
+  "new": "        if False:\n            app.add_ignore_patterns(al_cuadro, note=\"Siguen fuera (vuelven \"\n",
+  "desc": "lote: tras responder «no», lo del formulario no vuelve al cuadro",
+  "tests": [
+   "-f",
+   "tests.test_ui_headless"
+  ]
+ },
+ {
+  "file": "gitpush_studio/ui/dialogs/batch.py",
+  "old": "        self._apply_ignore_box()\n        self._decide_releases(elegidas)\n",
+  "new": "        self._decide_releases(elegidas)\n",
+  "desc": "lote: lo escrito en el cuadro del diálogo no cuenta al publicar",
+  "tests": [
+   "-f",
+   "tests.test_ui_headless"
+  ]
+ },
+ {
+  "file": "gitpush_studio/ui/dialogs/batch.py",
+  "old": "            # mismo de la ventana principal.\n            self._apply_ignore_box()\n",
+  "new": "            # mismo de la ventana principal.\n            pass\n",
+  "desc": "lote: lo escrito en el cuadro del diálogo se pierde al cerrar",
+  "tests": [
+   "-f",
+   "tests.test_ui_headless"
+  ]
+ },
+ {
+  "file": "gitpush_studio/ui/dialogs/batch.py",
+  "old": "            e.ignore = plan.own if plan else ()\n",
+  "new": "            e.ignore = ()\n",
+  "desc": "lote: el diálogo no pasa lo propio de cada proyecto",
+  "tests": [
+   "-f",
+   "tests.test_ui_headless"
+  ]
+ },
+ {
+  "file": "gitpush_studio/ui/app_publish.py",
+  "old": "        if isinstance(perfil, dict) and carpeta \\\n                and folder_key(perfil.get(\"folder\") or \"\") == carpeta:\n",
+  "new": "        if isinstance(perfil, dict):\n",
+  "desc": "revisión: lo excluido de una fila del lote acaba en el perfil homónimo de otra carpeta",
+  "tests": [
+   "-f",
+   "tests.test_ui_headless"
+  ]
+ },
+ {
+  "file": "gitpush_studio/ui/app_publish.py",
+  "old": "        if carpeta and carpeta == folder_key(self.e_folder.get()):\n            self.add_ignore_patterns(patterns)\n",
+  "new": "        if not job.name or job.name == self.selected_profile:\n            self.add_ignore_patterns(patterns)\n",
+  "desc": "revisión: lo excluido de una fila del lote acaba en el cuadro de otro proyecto",
+  "tests": [
+   "-f",
+   "tests.test_ui_headless"
+  ]
+ },
+ {
+  "file": "gitpush_studio/ui/app_publish.py",
+  "old": "        self.config_data[KEPT_KEY] = remember_kept(\n            self.config_data.get(KEPT_KEY), job.folder, patterns)\n",
+  "new": "        pass\n",
+  "desc": "revisión: lo que excluiste en una publicación se ofrece después para volver a publicar",
+  "tests": [
+   "-f",
+   "tests.test_ui_headless"
+  ]
+ },
+ {
+  "file": "gitpush_studio/ui/dialogs/batch.py",
+  "old": "            # reintento la borraría y parecería quitada a propósito).\n            self._load_ignore_box()\n",
+  "new": "            # reintento la borraría y parecería quitada a propósito).\n            pass\n",
+  "desc": "lote: lo que el formulario aún no había enseñado se ofrece para volver a publicar en un reintento",
+  "tests": [
+   "-f",
+   "tests.test_ui_headless"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/safekeeping.py",
+  "old": "        if not inside_real_folders(folder, rel):\n            conservadas.append(rel)\n            continue\n        try:\n            actual = file_blob_id(",
+  "new": "        try:\n            actual = file_blob_id(",
+  "desc": "enlaces: el borrado verificado atraviesa un enlace",
+  "tests": [
+   "-f",
+   "tests.test_through_links",
+   "tests.test_backups_edges",
+   "tests.test_backups"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/safekeeping.py",
+  "old": "    sobra = {r for r in sobra if os.path.lexists(_abs(raiz, r))\n             and inside_real_folders(raiz, r)}\n",
+  "new": "    sobra = {r for r in sobra if os.path.lexists(_abs(raiz, r))}\n",
+  "desc": "enlaces: recuperar un respaldo cuenta como sobrante lo que hay tras un enlace",
+  "tests": [
+   "-f",
+   "tests.test_through_links",
+   "tests.test_backups_edges",
+   "tests.test_backups"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/safekeeping.py",
+  "old": "        if not inside_real_folders(raiz, rel, carpetas):\n            conservados.append(rel)        # un enlace o un archivo en medio\n            continue\n",
+  "new": "",
+  "desc": "enlaces: recuperar un respaldo escribe a través de un enlace",
+  "tests": [
+   "-f",
+   "tests.test_through_links",
+   "tests.test_backups_edges",
+   "tests.test_backups"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/safekeeping.py",
+  "old": "        if not inside_real_folders(raiz, rel, carpetas):\n            # Se llega por un enlace: no es de esta carpeta (git la da\n            # por borrada). El enlace en sí se guarda, como archivo.\n            continue\n",
+  "new": "",
+  "desc": "enlaces: la copia se lleva lo que hay al otro lado de un enlace",
+  "tests": [
+   "-f",
+   "tests.test_through_links",
+   "tests.test_backups_edges",
+   "tests.test_backups"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/safekeeping.py",
+  "old": "    def vigila(rel, modo):\n        if not inside_real_folders(raiz, rel, carpetas):\n            return\n",
+  "new": "    def vigila(rel, modo):\n",
+  "desc": "enlaces: lo que hay tras un enlace cuenta como en riesgo",
+  "tests": [
+   "-f",
+   "tests.test_through_links",
+   "tests.test_backups_edges",
+   "tests.test_backups"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/safekeeping.py",
+  "old": "    except FileNotFoundError:\n        return True\n    except OSError:\n        return False\n    return stat.S_ISDIR(info.st_mode)\n",
+  "new": "    except FileNotFoundError:\n        return True\n    except OSError:\n        return True\n    return stat.S_ISDIR(info.st_mode)\n",
+  "desc": "enlaces: una carpeta que no se puede mirar se da por buena",
+  "tests": [
+   "-f",
+   "tests.test_through_links",
+   "tests.test_backups_edges",
+   "tests.test_backups"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/safekeeping.py",
+  "old": "        if not real:\n            return False\n    return True\n",
+  "new": "        if not real:\n            return True\n    return True\n",
+  "desc": "enlaces: un enlace en el camino no impide nada",
+  "tests": [
+   "-f",
+   "tests.test_through_links",
+   "tests.test_backups_edges",
+   "tests.test_backups"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/integrate.py",
+  "old": "        if info is not None and not inside_real_folders(raiz, c.path,\n                                                        carpetas):\n            # Se llega por un enlace: lo que hay al otro lado no es de\n            # esta carpeta. Como para git, aquí no hay nada.\n            info = None\n",
+  "new": "",
+  "desc": "enlaces: traer cambios borra al otro lado lo que GitHub borró",
+  "tests": [
+   "-f",
+   "tests.test_through_links",
+   "tests.test_pull_merge"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/integrate.py",
+  "old": "    for rel in plan.remove:\n        if not inside_real_folders(raiz, rel):\n            raise StepError(CHANGED_WHILE_WORKING.format(rel))\n",
+  "new": "",
+  "desc": "enlaces: una carpeta cambiada por un enlace tras el plan no detiene el borrado",
+  "tests": [
+   "-f",
+   "tests.test_through_links",
+   "tests.test_pull_merge"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/integrate.py",
+  "old": "        except OSError as error:\n            raise StepError(_cannot_remove(rel, error, len(quitados))) \\\n                from None\n",
+  "new": "        except OSError:\n            pass\n",
+  "desc": "traer cambios: un archivo que no se deja borrar se calla",
+  "tests": [
+   "-f",
+   "tests.test_through_links",
+   "tests.test_pull_merge"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/integrate.py",
+  "old": "    for c in plan.changes:\n        if c.deleted:\n            continue\n        partes = c.path.split(\"/\")\n",
+  "new": "    for c in plan.changes:\n        if c.deleted or c.gitlink:\n            continue\n        partes = c.path.split(\"/\")\n",
+  "desc": "submódulos: uno que llega bajo un archivo o un enlace no es un choque",
+  "tests": [
+   "-f",
+   "tests.test_through_links",
+   "tests.test_pull_merge"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/integrate.py",
+  "old": "        if info is None:\n            plan.make_dirs.append(c.path)      # su carpeta, vacía\n",
+  "new": "        if info is None:\n            pass\n",
+  "desc": "submódulos: el que llega se queda sin su carpeta",
+  "tests": [
+   "-f",
+   "tests.test_through_links",
+   "tests.test_pull_merge"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/integrate.py",
+  "old": "    elif es_carpeta and _empty_dir(os.path.join(raiz, c.path)):\n",
+  "new": "    elif es_carpeta:\n",
+  "desc": "submódulos: se quita una carpeta con contenido para poner un archivo",
+  "tests": [
+   "-f",
+   "tests.test_through_links",
+   "tests.test_pull_merge"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/publish.py",
+  "old": "            if not inside_real_folders(ctx.folder, rel):\n                raise NotADirectoryError(dst)\n",
+  "new": "",
+  "desc": "enlaces: lo apartado vuelve a través de un enlace que puso GitHub",
+  "tests": [
+   "-f",
+   "tests.test_publish_edges",
+   "tests.test_safety"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/publish.py",
+  "old": "    antes = read_private(ctx.folder, ctx.git, strict=True)\n",
+  "new": "    antes = read_private(ctx.folder, ctx.git)\n",
+  "desc": "lista privada ilegible: se publica como si estuviera vacía",
+  "tests": [
+   "-f",
+   "tests.test_exclusions_edges",
+   "tests.test_private_excludes"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/snapshot.py",
+  "old": "    if target.exists() or target.is_symlink():\n        try:\n            target.rmdir()                  # solo si sigue vacía\n        except OSError:\n            raise DestinoOcupado() from None\n",
+  "new": "    if target.exists() or target.is_symlink():\n        remove_tree(target)\n",
+  "desc": "clonar/instantánea: se borra lo que apareció en el destino",
+  "tests": [
+   "-f",
+   "tests.test_clone_safety",
+   "tests.test_snapshot",
+   "tests.test_update"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/git.py",
+  "old": "    finally:\n        if temporal is not None:\n            remove_tree(temporal)\n",
+  "new": "    finally:\n        if temporal is not None:\n            remove_tree(target)\n",
+  "desc": "clonar: tras un fallo se borra el destino en vez de la carpeta temporal",
+  "tests": [
+   "-f",
+   "tests.test_clone_safety",
+   "tests.test_resilience",
+   "tests.test_update"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/txtparts.py",
+  "old": "    except FileNotFoundError:\n        return True\n    except OSError:\n        return False\n    if not stat.S_ISDIR(info.st_mode):\n        return False\n",
+  "new": "    except FileNotFoundError:\n        return True\n    except OSError:\n        return True\n    if not stat.S_ISDIR(info.st_mode):\n        return False\n",
+  "desc": "partes del TXT: una carpeta que no se puede mirar se da por nuestra",
+  "tests": [
+   "-f",
+   "tests.test_zone_edges",
+   "tests.test_txt_for_ai"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/ignore.py",
+  "old": "            traducido = _bracket(seg, i)\n            if traducido is None:\n                return NEVER\n",
+  "new": "            traducido = _bracket(seg, i)\n            if traducido is None:\n                out.append(re.escape(c))\n                i += 1\n                continue\n",
+  "desc": "ignorar: un corchete sin cerrar se lee como un carácter más",
+  "tests": [
+   "-f",
+   "tests.test_ignore_vs_git"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/ignore.py",
+  "old": "    return \"(?!/)[\" + cuerpo + \"]\", i + 1\n",
+  "new": "    return \"[\" + cuerpo + \"]\", i + 1\n",
+  "desc": "ignorar: un conjunto casa con la barra",
+  "tests": [
+   "-f",
+   "tests.test_ignore_vs_git"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/ignore.py",
+  "old": "            if dangling_escape(p):\n                continue\n",
+  "new": "",
+  "desc": "ignorar: una barra invertida suelta al final cuenta como patrón",
+  "tests": [
+   "-f",
+   "tests.test_ignore_vs_git"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/safekeeping.py",
+  "old": "    p = git.run([\"ls-files\", \"-s\", \"-z\"], cwd=folder, check=True,",
+  "new": "    p = git.run([\"ls-files\", \"-s\", \"-z\"], cwd=folder, check=False,",
+  "desc": "git no contesta: sin poder leer el índice, la copia sale sin lo rastreado y se sigue",
+  "tests": [
+   "-f",
+   "tests.test_backups_edges.WhatAVersionPutsAtRisk",
+   "tests.test_git_faults.MirroringGitHub"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/safekeeping.py",
+  "old": "def untracked(git, folder, check=True):",
+  "new": "def untracked(git, folder, check=False):",
+  "desc": "git no contesta: sin poder listar lo no rastreado, la copia sale sin ello y se sigue",
+  "tests": [
+   "-f",
+   "tests.test_backups_edges.WhatAVersionPutsAtRisk"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/safekeeping.py",
+  "old": "    p = git.run([\"ls-files\", \"-u\", \"-z\"], cwd=folder, check=True,",
+  "new": "    p = git.run([\"ls-files\", \"-u\", \"-z\"], cwd=folder, check=False,",
+  "desc": "git no contesta: no saber si hay conflictos se toma por «no hay»",
+  "tests": [
+   "-f",
+   "tests.test_backups_edges.WhatAVersionPutsAtRisk"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/safekeeping.py",
+  "old": "    p = git.run([\"ls-tree\", \"-r\", \"-z\", \"--full-tree\", tree], cwd=folder,\n                check=True, echo=False, binary=True)",
+  "new": "    p = git.run([\"ls-tree\", \"-r\", \"-z\", \"--full-tree\", tree], cwd=folder,\n                check=False, echo=False, binary=True)",
+  "desc": "git no contesta: no saber qué trae la otra versión se toma por «no pisa nada» (un ignorado tuyo se pisa sin copia)",
+  "tests": [
+   "-f",
+   "tests.test_backups_edges.WhatAVersionPutsAtRisk",
+   "tests.test_git_faults.BringingChanges"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/safekeeping.py",
+  "old": "    except StepError:\n        guardado = {}",
+  "new": "    except StepError:\n        raise",
+  "desc": "borrado verificado: sin poder leer la copia, se corta la operación en vez de conservarlo todo y seguir",
+  "tests": [
+   "-f",
+   "tests.test_backups_edges.WhatAVersionPutsAtRisk",
+   "tests.test_git_faults.MirroringGitHub"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/git.py",
+  "old": "        if p.returncode == NOT_FOUND:\n            return \"\"\n        raise StepError(f\"Falló: git {' '.join(orden)}\")",
+  "new": "        return \"\"",
+  "desc": "git no contesta: un fallo al preguntar por un commit se toma por «no existe» (tus commits se quedan sin respaldo)",
+  "tests": [
+   "-f",
+   "tests.test_git_answers",
+   "tests.test_git_faults.MirroringGitHubWithOnlyCommitsOfYours"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/git.py",
+  "old": "        if p.returncode == NO_SUCH_REMOTE:\n            return \"\"\n        raise StepError(f\"Falló: git {' '.join(orden)}\")",
+  "new": "        return \"\"",
+  "desc": "git no contesta: un fallo al preguntar por el remoto se toma por «no tiene» (se publica en otro repositorio sin preguntar)",
+  "tests": [
+   "-f",
+   "tests.test_remotes.WhenGitCannotTellTheOrigin"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/git.py",
+  "old": "            if p.returncode != 0:\n                return None\n            out += [os.fsdecode(x) for x in",
+  "new": "            if p.returncode != 0:\n                continue\n            out += [os.fsdecode(x) for x in",
+  "desc": "git no contesta: una tanda que falla al preguntar qué subiría «git add» se toma por «nada»",
+  "tests": [
+   "-f",
+   "tests.test_git_answers"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/git.py",
+  "old": "        p = self.run(orden, cwd=folder, check=False)\n        if p.returncode != 0:\n            raise StepError(\"No pude calcular qué cambiaría",
+  "new": "        p = self.run(orden, cwd=folder, check=False)\n        if p.returncode != 0:\n            return [], [], []\n        if p.returncode != 0:\n            raise StepError(\"No pude calcular qué cambiaría",
+  "desc": "git no contesta: sin poder calcular la vista previa se da por «nada cambia» y se sube sin preguntar",
+  "tests": [
+   "-f",
+   "tests.test_git_answers"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/publish.py",
+  "old": "        if p.returncode != 0:\n            raise StepError(CANNOT_EXCLUDE.format(\n                f\"dejar de rastrear",
+  "new": "        if False:\n            raise StepError(CANNOT_EXCLUDE.format(\n                f\"dejar de rastrear",
+  "desc": "excluir: si git no consigue dejar de rastrear lo excluido, se publica igualmente",
+  "tests": [
+   "-f",
+   "tests.test_git_answers.WhatWasExcludedStaysOut",
+   "tests.test_git_faults_publish.PublishingAsAMirror"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/publish.py",
+  "old": "    if casan is None:\n        raise StepError(CANNOT_EXCLUDE.format(pregunta))",
+  "new": "    if casan is None:\n        return []",
+  "desc": "excluir: si git no dice qué casa con el cuadro se da por «nada» (sube lo que un «!» vuelve a incluir)",
+  "tests": [
+   "-f",
+   "tests.test_git_answers.WhatWasExcludedStaysOut"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/publish.py",
+  "old": "    if rebeldes is None:\n        raise StepError(CANNOT_EXCLUDE.format(pregunta))",
+  "new": "    if rebeldes is None:\n        return []",
+  "desc": "excluir: si git no dice qué subiría «git add» se da por «nada»",
+  "tests": [
+   "-f",
+   "tests.test_git_answers.WhatWasExcludedStaysOut"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/history.py",
+  "old": "    return bool(git.sha(folder, \"refs/heads/\" + nombre))",
+  "new": "    return nombre in set(git.local_branches(folder))",
+  "desc": "respaldo o versión: se decide con una lista que, si git falla, sale vacía (el respaldo se restaura con commit)",
+  "tests": [
+   "-f",
+   "tests.test_git_answers.IsItABackup",
+   "tests.test_git_faults.RecoveringABackup"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/history.py",
+  "old": "    except StepError as e:\n        if log:\n            log(\"✖ \" + str(e), \"err\")\n        return RestoreResult(\"error\", str(e))\n    if es_respaldo:",
+  "new": "    except StepError:\n        es_respaldo = False\n    if es_respaldo:",
+  "desc": "respaldo o versión: si git no puede decirlo, se da por versión y se restaura con commit",
+  "tests": [
+   "-f",
+   "tests.test_git_answers.IsItABackup"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/sync.py",
+  "old": "    sobran = untracked(git, folder, check=False)",
+  "new": "    sobran = untracked(git, folder)",
+  "desc": "espejo: con la carpeta ya igual que GitHub, un fallo al listar lo que sobra da por fallida la operación",
+  "tests": [
+   "-f",
+   "tests.test_git_faults.MirroringGitHub"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/history.py",
+  "old": "        sobran = untracked(git, folder, check=False)",
+  "new": "        sobran = untracked(git, folder)",
+  "desc": "volver a una versión: con los archivos ya puestos, un fallo al listar lo que sobra deja la rama sin mover",
+  "tests": [
+   "-f",
+   "tests.test_git_faults.GoingBackToAVersion"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/git.py",
+  "old": "        p = self.run([\"ls-files\", \"-z\", \"--cached\"], cwd=folder, check=True,",
+  "new": "        p = self.run([\"ls-files\", \"-z\", \"--cached\"], cwd=folder, check=False,",
+  "desc": "git no contesta: sin poder listar lo rastreado se da por «nada que dejar de publicar» (lo excluido se sube)",
+  "tests": [
+   "-f",
+   "tests.test_git_answers.WhatWasExcludedStaysOut"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/publish.py",
+  "old": "    if not ctx.git.sha(ctx.folder, \"refs/heads/\" + destino):\n        return\n    ramas = set(ctx.git.local_branches(ctx.folder))",
+  "new": "    ramas = set(ctx.git.local_branches(ctx.folder))\n    if destino not in ramas:\n        return",
+  "desc": "rama de destino: un fallo al listar las ramas se toma por «no existe» y «branch -M» se la lleva con sus commits",
+  "tests": [
+   "-f",
+   "tests.test_publish_edges.TheBranch",
+   "tests.test_git_faults_publish.PublishingOverAnotherBranch"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/publish.py",
+  "old": "    return (\"ignore\", rest) if rest else (\"continue\", [])",
+  "new": "    return (\"continue\", [])",
+  "desc": "revisión de seguridad: con «Subir con Git LFS», lo demás que estaba marcado (un secreto) se publica en vez de quedarse fuera",
+  "tests": [
+   "-f",
+   "tests.test_publish_edges.TheSecurityReview"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/publish.py",
+  "old": "    decision, selected = ctx.cb.ask_review(findings)\n    ctx.check_cancel()\n",
+  "new": "    decision, selected = ctx.cb.ask_review(findings)\n",
+  "desc": "revisión de seguridad: «Detener» con la pregunta abierta no detiene nada (se esconde lo marcado y se sigue)",
+  "tests": [
+   "-f",
+   "tests.test_publish_edges.TheSecurityReview"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/publish.py",
+  "old": "    if decision == \"ignore\" and selected:",
+  "new": "    if selected:",
+  "desc": "revisión de seguridad: «Continuar» deja fuera igualmente lo que estaba marcado",
+  "tests": [
+   "-f",
+   "tests.test_publish_edges.TheSecurityReview"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/publish.py",
+  "old": "        carpeta = rel.rsplit(\"/\", 1)[0] + \"/\" if \"/\" in rel else \"\"",
+  "new": "        carpeta = \"\"",
+  "desc": "TXT en una subcarpeta: su temporal (con medio proyecto dentro) no queda excluido allí y se publica",
+  "tests": [
+   "-f",
+   "tests.test_safety.TheProjectTxtNeverReachesGitHub"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/integrate.py",
+  "old": "    p = git.run([\"hash-object\", \"-w\", \"--stdin\"], cwd=folder, check=True,",
+  "new": "    p = git.run([\"hash-object\", \"-w\", \"--stdin\"], cwd=folder, check=False,",
+  "desc": "traer cambios: un enlace que git no puede medir se toma por «distinto» y se sigue adelante (se pisa con el de GitHub)",
+  "tests": [
+   "-f",
+   "tests.test_pull_plan_edges.LinksAlreadyThere"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/snapshot.py",
+  "old": "                if target.exists() and not target.is_symlink():\n                    target.rmdir()              # solo si está vacía\n",
+  "new": "",
+  "desc": "instantáneas: si la descarga nueva falla y en el sitio quedó una carpeta vacía, la versión anterior no vuelve (en Windows)",
+  "tests": [
+   "-f",
+   "tests.test_snapshot_edges.PuttingThePreviousVersionBack"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/snapshot.py",
+  "old": "        if target.exists() or target.is_symlink():\n            raise DestinoOcupado() from None\n        raise\n",
+  "new": "        raise\n",
+  "desc": "instantáneas: un destino ocupado en el último instante se toma por un fallo de disco, en vez de decir que está ocupado",
+  "tests": [
+   "-f",
+   "tests.test_snapshot_edges.PuttingTheFolderInItsPlace"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/git.py",
+  "old": "def clone_repo(git, url, target, shallow=False,",
+  "new": "def clone_repo(git, url, target, shallow=True,",
+  "desc": "clonar: sin pedirlo se trae solo la punta (una copia sin historial)",
+  "tests": [
+   "-f",
+   "tests.test_clone_safety"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/ignore.py",
+  "old": "        return self.ignored(rel_lower, parts[-1], False)",
+  "new": "        return self.ignored(rel_lower, parts[-1], True)",
+  "desc": "ignorar: una regla de carpeta («build/») se lleva también un archivo que se llama igual",
+  "tests": [
+   "-f",
+   "tests.test_ignore_vs_git.NoPatternBreaksTheMatcher"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/safekeeping.py",
+  "old": "        git.run([\"checkout-index\", \"-f\", \"-z\", \"--stdin\"], cwd=folder,\n                check=True, echo=False, env_extra=env, input=rutas,",
+  "new": "        git.run([\"checkout-index\", \"-f\", \"-z\", \"--stdin\"], cwd=folder,\n                check=False, echo=False, env_extra=env, input=rutas,",
+  "desc": "recuperar un respaldo antiguo: si git no llega a escribir los archivos, se da por recuperado sin haber recuperado nada",
+  "tests": [
+   "-f",
+   "tests.test_backups_edges.ABackupFromBeforeWhenGitFails"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/safekeeping.py",
+  "old": "    return \"\\n\" in rel or \"\\r\" in rel or rel.startswith('\"')",
+  "new": "    return False",
+  "desc": "copia de seguridad: un archivo cuyo nombre empieza por comillas (o acaba en retorno de carro) se guarda con el contenido de OTRO archivo, sin ningún error",
+  "tests": [
+   "-f",
+   "tests.test_backups_edges.WhatGoesIntoACopy"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/integrate.py",
+  "old": "        git.run([\"update-index\", \"-z\", \"--index-info\"], cwd=folder,\n                check=True, echo=False, binary=True,\n                input=_index_info(entradas))",
+  "new": "        git.run([\"update-index\", \"-z\", \"--index-info\"], cwd=folder,\n                check=False, echo=False, binary=True,\n                input=_index_info(entradas))",
+  "desc": "traer cambios: si git no apunta las versiones nuevas en su índice, se escriben las viejas y se da por traído (los cambios de GitHub quedan «deshechos» sin avisar)",
+  "tests": [
+   "-f",
+   "tests.test_pull_plan_edges.WritingWhatArrives"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/publish.py",
+  "old": "        ctx.git.run([\"--literal-pathspecs\", \"reset\", \"-q\", \"--\"]\n                    + embebidos, cwd=ctx.folder, check=True, echo=False)",
+  "new": "        ctx.git.run([\"--literal-pathspecs\", \"reset\", \"-q\", \"--\"]\n                    + embebidos, cwd=ctx.folder, check=False, echo=False)",
+  "desc": "repositorio anidado que se cuela: si no se puede sacar de lo que se va a subir, se publica igualmente (una carpeta que en GitHub no se abre)",
+  "tests": [
+   "-f",
+   "tests.test_safety.EmbeddedRepositoriesAreNotPublishedAsBrokenLinks"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/publish.py",
+  "old": "        ctx.cb.ask_preview(added, modified, deleted, job.mode))\n    ctx.check_cancel()\n",
+  "new": "        ctx.cb.ask_preview(added, modified, deleted, job.mode))\n",
+  "desc": "vista previa: «Detener» con la ventana abierta no detiene nada (se aplica lo marcado y se sigue)",
+  "tests": [
+   "-f",
+   "tests.test_publish_edges.WhatYouLeaveOutInThePreview"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/publish.py",
+  "old": "        if p.returncode != 0:\n            ctx.run([\"merge\", \"--abort\"], check=False)\n",
+  "new": "",
+  "desc": "publicar: si combinar con GitHub falla, el repositorio se queda a medio combinar en vez de deshacerse",
+  "tests": [
+   "-f",
+   "tests.test_publish_edges.WhenCombiningWithGitHubFails"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/git.py",
+  "old": "                if not (rel.endswith(\"/\") and os.path.lexists(",
+  "new": "                if not (rel.endswith(\"/\") or os.path.lexists(",
+  "desc": "publicación automática: un submódulo declarado que avanza a otro commit no cuenta como cambio y no se publica",
+  "tests": [
+   "-f",
+   "tests.test_safety.EmbeddedRepositoriesAreNotPublishedAsBrokenLinks"
   ]
  }
 ]

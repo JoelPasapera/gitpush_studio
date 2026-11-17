@@ -10,7 +10,6 @@ puras (sin git) para poder probarlos con texto fijo.
 import base64
 import os
 import re
-import shutil
 import stat
 import subprocess
 import tempfile
@@ -27,7 +26,8 @@ from .refnames import branch_problem
 from .safekeeping import backup as safe_backup
 from .safekeeping import (RepoInTheWay, files_at_risk,
                           operation_in_progress, unmerged_paths)
-from .snapshot import fetch_snapshot, update_snapshot
+from .snapshot import (DestinoOcupado, fetch_snapshot, put_in_place,
+                       remove_tree, update_snapshot)
 from .urls import without_credentials
 
 GIT_MISSING = ("Git no está instalado o no está en el PATH.\n"
@@ -36,6 +36,12 @@ GIT_MISSING = ("Git no está instalado o no está en el PATH.\n"
 # Mensajes en inglés (LC_ALL=C) para poder reconocerlos, y nunca
 # quedarse colgado pidiendo credenciales en una ventana invisible.
 BASE_ENV = {"GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C", "LANG": "C"}
+# El código con el que `git rev-parse --verify -q` contesta «eso no
+# existe». Cualquier otro distinto de cero es un fallo de git.
+NOT_FOUND = 1
+# El código con el que `git remote get-url` contesta «no hay un remoto
+# con ese nombre».
+NO_SUCH_REMOTE = 2
 
 
 def _noop_log(text, tag="dim"):
@@ -471,11 +477,12 @@ class Git:
                     os.path.join(raiz, rel, ".git")))]
 
     def tracked_files(self, folder):
-        """Archivos que git ya está rastreando en esta carpeta."""
-        p = self.run(["ls-files", "-z", "--cached"], cwd=folder, check=False,
+        """Archivos que git ya está rastreando en esta carpeta. Lanza
+        StepError si git no puede decirlo: con esta lista se busca lo que
+        hay que dejar de publicar, y una lista vacía por un fallo sería
+        «no hay nada que dejar de publicar»."""
+        p = self.run(["ls-files", "-z", "--cached"], cwd=folder, check=True,
                      echo=False)
-        if p.returncode != 0:
-            return []
         return [x for x in (p.stdout or "").split("\0") if x]
 
     def tracked_matching(self, folder, patterns):
@@ -548,15 +555,21 @@ class Git:
 
     def addable_among(self, folder, paths):
         """De `paths`, lo no rastreado que `git add` subiría con las reglas
-        de siempre (.gitignore, lista privada, exclusiones globales)."""
+        de siempre (.gitignore, lista privada, exclusiones globales).
+
+        Devuelve None si no se pudo preguntar. No una lista más corta:
+        quien llama usa la respuesta para NO subir esos archivos, y dar
+        por «ninguno» un fallo de git sería subirlos.
+        """
         out = []
         for i in range(0, len(paths), 100):
             p = self.run(["--literal-pathspecs", "ls-files", "-z", "--others",
                           "--exclude-standard", "--", *paths[i:i + 100]],
                          cwd=folder, check=False, echo=False, binary=True)
-            if p.returncode == 0:
-                out += [os.fsdecode(x) for x in
-                        (p.stdout or b"").split(b"\0") if x]
+            if p.returncode != 0:
+                return None
+            out += [os.fsdecode(x) for x in
+                    (p.stdout or b"").split(b"\0") if x]
         return out
 
     def is_dirty(self, folder, ignore_deletions=False):
@@ -595,9 +608,22 @@ class Git:
         return primera[0] if primera else ""
 
     def sha(self, folder, ref="HEAD"):
-        p = self.run(["rev-parse", "--verify", "-q", ref], cwd=folder,
-                     check=False, echo=False)
-        return (p.stdout or "").strip() if p.returncode == 0 else ""
+        """El sha de `ref`, o "" si no existe (una rama sin commits, una
+        referencia que no está).
+
+        «No existe» y «git no pudo contestar» no son lo mismo: git sale
+        con 1 en el primer caso y con otro código (128) en el segundo.
+        Ahí se lanza StepError. Tomar un fallo por «no hay commits» era
+        decidir sin saber: por ejemplo, que no había commits tuyos que
+        guardar antes de dejar la carpeta igual que GitHub.
+        """
+        orden = ["rev-parse", "--verify", "-q", ref]
+        p = self.run(orden, cwd=folder, check=False, echo=False)
+        if p.returncode == 0:
+            return (p.stdout or "").strip()
+        if p.returncode == NOT_FOUND:
+            return ""
+        raise StepError(f"Falló: git {' '.join(orden)}")
 
     def is_shallow(self, folder):
         p = self.run(["rev-parse", "--is-shallow-repository"], cwd=folder,
@@ -605,9 +631,21 @@ class Git:
         return (p.stdout or "").strip() == "true"
 
     def remote_url(self, folder):
-        p = self.run(["remote", "get-url", "origin"], cwd=folder, check=False,
-                     echo=False)
-        return (p.stdout or "").strip() if p.returncode == 0 else ""
+        """La URL de «origin», o "" si la carpeta no tiene ese remoto.
+
+        Git sale con 2 cuando el remoto no existe. Con cualquier otro
+        código distinto de cero no ha podido contestar, y se lanza
+        StepError: con esta respuesta se decide si la carpeta ya publica
+        en OTRO repositorio, y tomar un fallo por «no tiene remoto» sería
+        publicar en el nuevo sin preguntar.
+        """
+        orden = ["remote", "get-url", "origin"]
+        p = self.run(orden, cwd=folder, check=False, echo=False)
+        if p.returncode == 0:
+            return (p.stdout or "").strip()
+        if p.returncode == NO_SUCH_REMOTE:
+            return ""
+        raise StepError(f"Falló: git {' '.join(orden)}")
 
     def remote_branches(self, url, timeout=60, token=""):
         """Ramas que existen en el remoto, sin necesitar repositorio local."""
@@ -705,6 +743,15 @@ class Git:
                            at_risk=at_risk)
 
     def is_ancestor(self, folder, ancestor, descendant):
+        """¿Contiene `descendant` todo lo que hay en `ancestor`?
+
+        Un fallo de git cuenta como «no», y es a propósito: en todos los
+        sitios donde se pregunta, el «no» es el lado prudente (se hace
+        copia de seguridad, se combina en vez de adelantar sin más, o no
+        se toca la carpeta). Quien añada un uso en el que el «no» sea el
+        lado peligroso tiene que distinguirlo: git sale con 1 para decir
+        «no» y con otro código cuando falla.
+        """
         p = self.run(["merge-base", "--is-ancestor", ancestor, descendant],
                      cwd=folder, check=False)
         return p.returncode == 0
@@ -712,35 +759,32 @@ class Git:
     def diff_vs_remote(self, folder, remote_exists):
         """(nuevos, modificados, a_borrar) comparando el índice con lo
         que hay hoy en GitHub (FETCH_HEAD). Si la rama aún no existe,
-        todo lo preparado es nuevo."""
+        todo lo preparado es nuevo.
+
+        Si git no puede calcularlo, lanza StepError. Esto es lo que se
+        enseña en la vista previa para que digas si se sube: devolver
+        «nada cambia» ante un fallo era saltarse la pregunta y subir.
+        """
         if remote_exists:
-            p = self.run(["diff", "--cached", "--name-status", "-z",
-                          "FETCH_HEAD"], cwd=folder, check=False)
-            if p.returncode != 0:
-                return [], [], []
+            orden = ["diff", "--cached", "--name-status", "-z", "FETCH_HEAD"]
+        else:
+            orden = ["ls-files", "--cached", "-z"]
+        p = self.run(orden, cwd=folder, check=False)
+        if p.returncode != 0:
+            raise StepError("No pude calcular qué cambiaría en GitHub (git "
+                            "falló), así que no puedo enseñarte la vista "
+                            "previa. No he subido nada; vuelve a publicar.")
+        if remote_exists:
             return parse_name_status_z(p.stdout)
-        p = self.run(["ls-files", "--cached", "-z"], cwd=folder, check=False)
-        added = [x for x in (p.stdout or "").split("\0") if x] \
-            if p.returncode == 0 else []
+        added = [x for x in (p.stdout or "").split("\0") if x]
         return sorted(added), [], []
 
 
 # ------------------------------------------------------------------ #
 #  Clonación                                                          #
 # ------------------------------------------------------------------ #
-def _cleanup_partial(target, existed_before):
-    """Tras un fallo o una cancelación no debe quedar una carpeta a
-    medias que luego cuente como «ya existía»."""
-    try:
-        if not existed_before:
-            if target.exists():
-                shutil.rmtree(target, ignore_errors=True)
-        else:
-            git_dir = target / ".git"
-            if git_dir.exists():
-                shutil.rmtree(git_dir, ignore_errors=True)
-    except OSError:
-        pass
+OCCUPIED = ("la carpeta de destino dejó de estar vacía mientras se "
+            "clonaba; no la toco")
 
 
 def clone_repo(git, url, target, shallow=False, token="", timeout=900,
@@ -753,43 +797,86 @@ def clone_repo(git, url, target, shallow=False, token="", timeout=900,
     perdidos: se limpia lo descargado a medias y se reintenta con una
     espera creciente. Los fallos que no se arreglan insistiendo (token
     inválido, repositorio inexistente) fallan a la primera.
+
+    Nunca se borra nada del destino: se clona en una carpeta temporal a
+    su lado y solo al terminar se pone en su sitio (ver `_clone_once`).
     """
     target = Path(target)
-    existed = target.exists()
-    if existed and any(target.iterdir()):
+    if target.exists() and any(target.iterdir()):
         return "skip", 0.0, "ya existía"
     t_total = time.time()
-    for intento in range(retries + 1):
-        estado, _, error, low = _clone_once(git, url, target, existed,
-                                            shallow, token, timeout, on_line,
-                                            register)
-        if estado == "ok" or intento == retries or not looks_transient(low):
+    intento = 0
+    while True:
+        estado, _, error, low = _clone_once(git, url, target, shallow, token,
+                                            timeout, on_line, register)
+        if estado == "ok" or intento >= retries or not looks_transient(low):
             return estado, time.time() - t_total, error
         espera = 3 * (intento + 1)
         if on_retry:
             on_retry(espera, looks_rate_limited(low), error)
         sleep(espera)
-    return estado, time.time() - t_total, error
+        intento += 1
 
 
-def _clone_once(git, url, target, existed, shallow, token, timeout, on_line,
+def _clone_once(git, url, target, shallow, token, timeout, on_line,
                 register):
-    """Un intento de clonación. Devuelve (estado, segundos, error, salida)."""
+    """Un intento de clonación. Devuelve (estado, segundos, error, salida).
+
+    Se clona en una carpeta temporal AL LADO del destino y, solo si sale
+    entera, se pone en su sitio con un renombrado. Así un fallo o un
+    «Detener» no dejan media copia que luego cuente como «ya existía», y
+    para limpiar solo hay que borrar esa carpeta temporal, que es
+    nuestra: lo que hubiera aparecido en el destino mientras tanto (otra
+    descarga con el mismo nombre, o algo tuyo) nunca se toca.
+    """
+    t0 = time.time()
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporal = Path(tempfile.mkdtemp(prefix=f".{target.name}.clonando-",
+                                         dir=str(target.parent)))
+    except OSError as e:
+        return ("fail", time.time() - t0,
+                f"no puedo usar la carpeta de destino: {e.strerror or e}", "")
+    try:
+        estado, error, low = _clone_into(git, url, temporal, target, shallow,
+                                         token, timeout, on_line, register)
+        if estado == "ok":
+            try:
+                put_in_place(temporal, target)
+                temporal = None
+            except DestinoOcupado:
+                estado, error = "fail", OCCUPIED
+            except OSError as e:
+                estado = "fail"
+                error = f"no pude dejar la copia en su sitio: {e.strerror or e}"
+        return estado, time.time() - t0, error, low
+    finally:
+        if temporal is not None:
+            remove_tree(temporal)
+
+
+def _clone_into(git, url, temporal, target, shallow, token, timeout, on_line,
+                register):
+    """`git clone` de `url` en `temporal`. Devuelve (estado, error,
+    salida en minúsculas). En lo que se enseña, la carpeta temporal se
+    cambia por `target`, que es la que conoce quien mira."""
     args = ["clone"]
     if shallow:
         args += ["--depth", "1", "--single-branch"]
     if on_line:
         args.append("--progress")
-    args += [url, str(target)]
+    args += [url, str(temporal)]
     env_extra = auth_env(url, token)
-    t0 = time.time()
     lines = []
+
+    def shown(text):
+        return text.replace(str(temporal), str(target))
 
     try:
         if on_line:
             def tap(line):
-                lines.append(line)
-                on_line(line)
+                lines.append(shown(line))
+                on_line(shown(line))
             rc = git.stream(args, cwd=str(target.parent), on_line=tap,
                             timeout=timeout, env_extra=env_extra,
                             register=register)
@@ -798,20 +885,19 @@ def _clone_once(git, url, target, existed, shallow, token, timeout, on_line,
                         timeout=timeout, env_extra=env_extra, echo=False,
                         register=register)
             rc = p.returncode
-            lines = ((p.stderr or "") + (p.stdout or "")).strip().splitlines()
+            lines = shown(((p.stderr or "") + (p.stdout or "")).strip()
+                          ).splitlines()
     except StepError as e:
-        _cleanup_partial(target, existed)
-        return "fail", time.time() - t0, str(e).splitlines()[0], ""
+        return "fail", shown(str(e).splitlines()[0]), ""
 
     if rc != 0:
-        _cleanup_partial(target, existed)
         low = " ".join(lines).lower()
         last = lines[-1] if lines else ""
         msg = clone_error_message(low, last)
         if token:
             msg = msg.replace(token, "***")     # por si acaso: jamás mostrarlo
-        return "fail", time.time() - t0, msg[:200], low
-    return "ok", time.time() - t0, "", ""
+        return "fail", msg[:200], low
+    return "ok", "", ""
 
 
 MODE_CLONE = "clone"
@@ -857,9 +943,15 @@ def update_clone(git, target, branch="", token="", timeout=900,
             return "skip", 0.0, "no tiene remoto configurado"
 
         antes = git.sha(target)
-        rastreada = git.sha(target, f"refs/remotes/origin/{rama}")
+        seguimiento = f"refs/remotes/origin/{rama}"
+        rastreada = git.sha(target, seguimiento)
+        # Se descarga de la DIRECCIÓN, no de «origin» por su nombre: así
+        # git no mueve por su cuenta la rama de seguimiento, que es la
+        # marca de «lo que había la última vez». Antes la movía también
+        # cuando luego no se actualizaba nada (un archivo tuyo en medio),
+        # y a partir de ahí toda copia parecía tener «commits propios».
         args = ["fetch"] + (["--depth", "1"] if git.is_shallow(target) else [])
-        args += ["origin", f"refs/heads/{rama}"]
+        args += [url, f"refs/heads/{rama}"]
         p = git.run(args, cwd=target, check=False, timeout=timeout,
                     env_extra=auth_env(url, token), register=register)
         if p.returncode != 0:
@@ -872,10 +964,13 @@ def update_clone(git, target, branch="", token="", timeout=900,
         if nuevo == antes:
             return "uptodate", time.time() - t0, "ya estaba al día"
 
-        # ¿Es una copia intacta de lo que se descargó? Si el usuario ha
-        # hecho commits propios, HEAD ya no coincide con lo que había en
-        # GitHub la última vez, y ponerla al día los perdería.
-        intacta = (antes == rastreada) if rastreada else \
+        # ¿Se pierde algo al pasar a la versión nueva? No, si la copia
+        # sigue donde la dejó la última descarga (lo único que se puede
+        # saber en una copia superficial, que no tiene el historial), o si
+        # la versión nueva contiene todo lo que hay aquí. Si has hecho
+        # commits propios que GitHub no tiene, ninguna de las dos se
+        # cumple, y ponerla al día los perdería.
+        intacta = (bool(rastreada) and antes == rastreada) or \
             git.is_ancestor(target, antes, nuevo)
         if not intacta:
             return "skip", time.time() - t0, ("tiene commits propios; "
@@ -900,6 +995,9 @@ def update_clone(git, target, branch="", token="", timeout=900,
                 + ", que no está en git; no la toco")
         git.run(["reset", "--hard", "-q", nuevo], cwd=target, check=True,
                 timeout=timeout)
+        # Solo ahora, con la copia ya al día, se mueve la marca.
+        git.run(["update-ref", seguimiento, nuevo], cwd=target, check=False,
+                echo=False)
         return "ok", time.time() - t0, "actualizado"
     except StepError as e:
         return "fail", time.time() - t0, str(e).splitlines()[0]

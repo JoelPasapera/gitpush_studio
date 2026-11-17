@@ -28,6 +28,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tests.gitenv import HAVE_GIT, git, init_bare, init_repo
 
@@ -55,7 +56,7 @@ def write(folder, rel, content="x\n"):
 
 def remote_files(bare, branch="main"):
     p = subprocess.run(["git", "ls-tree", "-r", "--name-only", branch],
-                       cwd=bare, capture_output=True, text=True)
+                       cwd=bare, capture_output=True, text=True, encoding="utf-8")
     return sorted(x for x in p.stdout.splitlines() if x)
 
 
@@ -154,14 +155,14 @@ class WritingTheList(unittest.TestCase):
         write_private(self.repo, Private(("docs",), ()))
         p = subprocess.run(["git", "status", "--porcelain",
                             "--untracked-files=all"], cwd=self.repo,
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, encoding="utf-8")
         self.assertNotIn("docs", p.stdout)
         self.assertIn("ok.txt", p.stdout)
 
     @unittest.skipUnless(POSIX, "enlaces de POSIX")
     def test_it_is_never_written_through_a_link(self):
         ajeno = self.tmp / "ajeno.txt"
-        ajeno.write_text("no me toques\n")
+        ajeno.write_text("no me toques\n", encoding="utf-8")
         ruta = self.repo / ".git" / "info" / "exclude"
         ruta.parent.mkdir(parents=True, exist_ok=True)
         if ruta.exists():
@@ -170,7 +171,7 @@ class WritingTheList(unittest.TestCase):
         with self.assertRaises(Exception) as cm:
             write_private(self.repo, Private(("docs",), ()))
         self.assertIn("enlace", str(cm.exception))
-        self.assertEqual(ajeno.read_text(), "no me toques\n")
+        self.assertEqual(ajeno.read_text(encoding="utf-8"), "no me toques\n")
 
     def test_in_a_worktree_it_is_the_shared_list(self):
         write(self.repo, "a.txt")
@@ -212,15 +213,52 @@ class RemovingLinesFromYourGitignore(unittest.TestCase):
                          ["PROJECT_CONTEXT.md"])
         self.assertEqual(gi.read_bytes(), b"\xef\xbb\xbf*.log\r\n")
 
+    def test_with_nothing_to_remove_the_file_is_not_even_rewritten(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        gi = tmp / ".gitignore"
+        gi.write_bytes(b"# mio\n*.log\n")
+        antes = os.stat(gi)
+        escrituras = []
+        with mock.patch("gitpush_studio.core.ignore.write_bytes",
+                        lambda ruta, datos: escrituras.append(ruta)):
+            self.assertEqual(remove_from_gitignore(tmp, ["docs"]), [])
+        self.assertEqual(escrituras, [])
+        self.assertEqual((os.stat(gi).st_ino, os.stat(gi).st_mtime_ns),
+                         (antes.st_ino, antes.st_mtime_ns))
+
+    def test_the_rules_read_from_a_gitignore_leave_out_what_is_not_one(self):
+        from gitpush_studio.core.ignore import (clean_patterns,
+                                                merged_patterns,
+                                                nested_rules)
+        self.assertEqual(nested_rules(["", "# un comentario", "*.log",
+                                       "   ", "docs/"]), ["*.log", "docs/"])
+        self.assertEqual(clean_patterns(["  ", "", " a.txt ", None, "b"]),
+                         ["a.txt", "b"])
+        self.assertEqual(clean_patterns(" a.txt \n\n  \n*.log"),
+                         ["a.txt", "*.log"])
+        self.assertEqual(clean_patterns(None), [])
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        # Sin .gitignore: solo lo del cuadro.
+        self.assertEqual(merged_patterns(tmp, ["a.txt"]), ["a.txt"])
+        (tmp / ".gitignore").write_text(
+            "# un comentario\n\n*.log\na.txt\n   \n*.log\ndocs/\n",
+            encoding="utf-8")
+        # Lo del cuadro primero; del .gitignore, cada regla una vez y sin
+        # comentarios ni líneas vacías.
+        self.assertEqual(merged_patterns(tmp, ["a.txt"]),
+                         ["a.txt", "*.log", "docs/"])
+
     @unittest.skipUnless(POSIX, "enlaces de POSIX")
     def test_a_linked_gitignore_is_left_alone(self):
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp, True)
         ajeno = tmp / "ajeno"
-        ajeno.write_text("docs\n")
+        ajeno.write_text("docs\n", encoding="utf-8")
         os.symlink(str(ajeno), str(tmp / ".gitignore"))
         self.assertEqual(remove_from_gitignore(tmp, ["docs"]), [])
-        self.assertEqual(ajeno.read_text(), "docs\n")
+        self.assertEqual(ajeno.read_text(encoding="utf-8"), "docs\n")
 
 
 @unittest.skipUnless(HAVE_GIT, "git no disponible")
@@ -279,13 +317,13 @@ class NamesNeverReachGitHub(unittest.TestCase):
         self.assertIn("PROJECT_CONTEXT",
                       subprocess.run(["git", "show", "main:.gitignore"],
                                      cwd=self.bare, capture_output=True,
-                                     text=True).stdout)
+                                     text=True, encoding="utf-8").stdout)
         self.publicar(ignore=["PROJECT_CONTEXT.md", "ARCHITECTURE.md",
                               "docs", "notas/"])
         self.assertEqual((self.proj / ".gitignore").read_bytes(), tuyas)
         actual = subprocess.run(["git", "show", "main:.gitignore"],
                                 cwd=self.bare, capture_output=True,
-                                text=True).stdout
+                                text=True, encoding="utf-8").stdout
         self.assertEqual(actual.replace("\r", ""), "# mis reglas\n*.log\n")
         privada = read_private(self.proj)
         self.assertEqual(privada.auto, ("/proyecto.txt",
@@ -303,7 +341,7 @@ class NamesNeverReachGitHub(unittest.TestCase):
         self.assertEqual((self.proj / ".gitignore").read_bytes(), b"")
         self.assertEqual(subprocess.run(
             ["git", "show", "main:.gitignore"], cwd=self.bare,
-            capture_output=True, text=True).stdout, "")
+            capture_output=True, text=True, encoding="utf-8").stdout, "")
         historia = history_text(self.bare)
         for nombre in ("PROJECT_CONTEXT", "ARCHITECTURE", "docs", "notas"):
             self.assertNotIn(nombre, historia)
@@ -368,7 +406,7 @@ class NamesNeverReachGitHub(unittest.TestCase):
         """GitHub rechaza la subida al final: lo que se dejó fuera sigue
         apuntado, y la próxima vez tampoco se sube."""
         gancho = Path(self.bare) / "hooks" / "pre-receive"
-        gancho.write_text("#!/bin/sh\necho rechazado >&2\nexit 1\n")
+        gancho.write_text("#!/bin/sh\necho rechazado >&2\nexit 1\n", encoding="utf-8")
         gancho.chmod(0o755)
         r = publish(job_for(self.proj, self.bare, ignore=["docs"]), self.cb)
         self.assertNotEqual(r.status, "ok")
@@ -397,7 +435,7 @@ class NamesNeverReachGitHub(unittest.TestCase):
     def test_a_linked_private_list_stops_the_publication(self):
         init_repo(self.proj)
         ajeno = self.tmp / "ajeno"
-        ajeno.write_text("de otro\n")
+        ajeno.write_text("de otro\n", encoding="utf-8")
         ruta = self.proj / ".git" / "info" / "exclude"
         ruta.parent.mkdir(parents=True, exist_ok=True)
         if ruta.exists():
@@ -406,7 +444,7 @@ class NamesNeverReachGitHub(unittest.TestCase):
         r = publish(job_for(self.proj, self.bare, ignore=["docs"]), self.cb)
         self.assertEqual(r.status, "error")
         self.assertIn("enlace", r.message)
-        self.assertEqual(ajeno.read_text(), "de otro\n")
+        self.assertEqual(ajeno.read_text(encoding="utf-8"), "de otro\n")
         self.assertEqual(remote_files(self.bare), [])
 
 

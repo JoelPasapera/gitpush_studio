@@ -8,6 +8,11 @@ las carpetas y los repositorios repetidos se detectan antes de tocar
 GitHub: publicar dos carpetas al mismo repositorio es justo la forma de
 que una se coma a la otra.
 
+Y lo que se ignora (core.batch_ignore): cada proyecto conserva lo de sus
+perfiles además de lo común; lo que ya dejaba fuera solo vuelve a
+publicarse si se pide (lo que el cuadro te enseñó y quitaste, o lo que ya
+no pide nadie y respondes que sí); lo decidido se recuerda.
+
 Las publicaciones de verdad (git push a repositorios bare locales) están
 en test_git_and_publish y test_safety; aquí no hace falta red ni disco.
 """
@@ -17,11 +22,15 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from gitpush_studio.core import batch_ignore
 from gitpush_studio.core.batch import (MAX_NAME, BatchEntry, check_repo_name,
                                        jobs_from_entries, plan_batch,
                                        project_folders, repo_url,
                                        resolve_entries, suggest_repo_name,
                                        validate_entries)
+from gitpush_studio.core.batch_ignore import (describe_candidates,
+                                              kept_patterns, own_patterns,
+                                              plan_ignores, remember_kept)
 from gitpush_studio.core.errors import StepError
 
 
@@ -405,6 +414,125 @@ class JobsTests(unittest.TestCase):
         for job in self.jobs():
             self.assertIsNone(job.validate(), job.label)
         self.assertEqual([j.label for j in self.jobs()], ["uno", "dos"])
+
+    def test_each_row_adds_its_own_patterns_and_releases(self):
+        filas = [BatchEntry(folder=str(self.a), repo="uno",
+                            url="https://github.com/ana/uno.git",
+                            ignore=("notas/", "*.log"),
+                            release=("secreto.txt",)),
+                 BatchEntry(folder=str(self.b), repo="dos",
+                            url="https://github.com/ana/dos.git")]
+        uno, dos = jobs_from_entries(filas, self.state)
+        # Lo común primero, lo suyo después, sin repetir.
+        self.assertEqual(uno.ignore, ["node_modules/", "*.log", "notas/"])
+        self.assertEqual(uno.release, ["secreto.txt"])
+        self.assertEqual(dos.ignore, ["node_modules/", "*.log"])
+        self.assertEqual(dos.release, [])
+
+
+class BatchIgnoreTests(unittest.TestCase):
+    """Lo que se deja fuera de cada proyecto del lote (sin tocar disco:
+    la lista privada de cada carpeta la da `reader`)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.a = Path(self.tmp) / "a"
+        self.b = Path(self.tmp) / "b"
+        self.a.mkdir()
+        self.b.mkdir()
+        self.privadas = {}
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def reader(self, folder):
+        return self.privadas.get(Path(folder).name, [])
+
+    def plan(self, common, profiles=None, kept=None, form="", released=()):
+        return plan_ignores([str(self.a), str(self.b)], common,
+                            profiles or {}, kept, form_folder=form,
+                            form_released=released, reader=self.reader)
+
+    def key(self, folder):
+        return BatchEntry(folder=str(folder)).folder_key()
+
+    def test_the_profiles_of_the_same_folder_are_its_own(self):
+        perfiles = {
+            "web": {"folder": str(self.b) + "/", "ignore": "notas/\n.env"},
+            "web-copia": {"folder": str(self.b), "ignore": ["claves/", 3]},
+            "otra": {"folder": str(self.a), "ignore": "solo-de-a/"},
+            "rota": "no es un perfil",
+            "sin-carpeta": {"ignore": "nada/"},
+        }
+        self.assertEqual(own_patterns(str(self.b), perfiles),
+                         ["notas/", ".env", "claves/"])
+        self.assertEqual(own_patterns(str(self.b), "no son perfiles"), [])
+        self.assertEqual(own_patterns("", perfiles), [])
+
+    def test_each_project_gets_the_common_list_plus_its_own(self):
+        perfiles = {"b": {"folder": str(self.b), "ignore": "notas/"}}
+        planes = self.plan(["node_modules/"], perfiles)
+        a, b = planes[self.key(self.a)], planes[self.key(self.b)]
+        self.assertEqual(a.patterns(["node_modules/"]), ["node_modules/"])
+        self.assertEqual(b.patterns(["node_modules/"]),
+                         ["node_modules/", "notas/"])
+
+    def test_what_nobody_asks_for_anymore_is_a_candidate(self):
+        self.privadas = {"b": ["node_modules/", "secreto.txt", "notas/",
+                               "decidido/"]}
+        perfiles = {"b": {"folder": str(self.b), "ignore": "notas/"}}
+        kept = {self.key(self.b): ["decidido/"]}
+        b = self.plan(["node_modules/"], perfiles, kept)[self.key(self.b)]
+        # Lo común, lo de su perfil y lo ya decidido siguen pidiéndose.
+        self.assertEqual(b.candidates, ("secreto.txt",))
+        self.assertEqual(b.left_out(["node_modules/"]),
+                         ["node_modules/", "notas/", "secreto.txt",
+                          "decidido/"])
+
+    def test_the_form_folder_only_releases_what_you_saw_and_removed(self):
+        # La carpeta del formulario: su lista es el cuadro (no suma su
+        # perfil, más viejo) y solo vuelve lo que el cuadro enseñó y se
+        # quitó, aunque otra cosa no la pida nadie.
+        self.privadas = {"a": ["secreto.txt", "otra-cosa/"]}
+        perfiles = {"a": {"folder": str(self.a), "ignore": "secreto.txt"}}
+        a = self.plan(["node_modules/"], perfiles, form=str(self.a),
+                      released=["secreto.txt"])[self.key(self.a)]
+        self.assertEqual(a.own, ())
+        self.assertEqual(a.candidates, ("secreto.txt",))
+        a = self.plan(["node_modules/"], perfiles,
+                      form=str(self.a))[self.key(self.a)]
+        self.assertEqual(a.candidates, ())
+
+    def test_a_folder_repeated_or_empty_is_planned_once(self):
+        planes = plan_ignores([str(self.a), str(self.a) + "/", ""], [], {},
+                              None, reader=self.reader)
+        self.assertEqual(list(planes), [self.key(self.a)])
+
+    def test_kept_decisions_are_remembered_and_cleaned(self):
+        guardado = remember_kept({"basura": "no es una lista", 5: ["x"],
+                                  self.key(self.a): ["viejo/", 7]},
+                                 str(self.a), ["nuevo/", "viejo/", " "])
+        self.assertEqual(guardado, {self.key(self.a): ["viejo/", "nuevo/"]})
+        self.assertEqual(kept_patterns(guardado, str(self.a) + "/"),
+                         ["viejo/", "nuevo/"])
+        self.assertEqual(kept_patterns("roto", str(self.a)), [])
+        self.assertEqual(remember_kept(None, "", ["x"]), {})
+
+    def test_the_kept_list_has_a_limit(self):
+        muchos = [f"p{i}" for i in range(batch_ignore.MAX_KEPT + 5)]
+        guardado = remember_kept({}, str(self.a), muchos)
+        lista = guardado[self.key(self.a)]
+        self.assertEqual(len(lista), batch_ignore.MAX_KEPT)
+        self.assertEqual(lista[-1], muchos[-1], "se quedan los más nuevos")
+
+    def test_the_question_names_each_project_and_what_comes_back(self):
+        texto = describe_candidates([("uno", ["secreto.txt"]),
+                                     ("dos", ["notas/", "x"])])
+        self.assertIn("· uno: secreto.txt", texto)
+        self.assertIn("· dos: notas/, x", texto)
+        self.assertIn("¿Volver a publicarlo?", texto)
+        muchos = [(f"p{i}", ["x"]) for i in range(batch_ignore.MAX_LISTED + 3)]
+        self.assertIn("y 3 proyecto(s) más", describe_candidates(muchos))
 
 
 class PlanTests(unittest.TestCase):

@@ -15,15 +15,18 @@ carpeta). Estas pruebas exigen que:
   · un token metido en la URL no aparezca nunca en lo que se enseña.
 """
 
+import dataclasses
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
 
-from tests.gitenv import HAVE_GIT, git, init_bare, init_repo
+from tests.gitenv import (GIT_FATAL, HAVE_GIT, failing_git, git, init_bare,
+                          init_repo)
 from tests.test_safety import snapshot
 
 from gitpush_studio.core import release, remotes, sync, urls
+from gitpush_studio.core.errors import StepError
 from gitpush_studio.core.git import Git
 from gitpush_studio.core.publish import Callbacks, PublishJob, publish
 
@@ -198,6 +201,18 @@ class FindConflictTests(GuardCase):
         self.assertEqual(conflicto.wanted, self.b)
         self.assertIsNone(remotes.find_conflict(str(self.proj), ""))
 
+    def test_what_was_found_cannot_be_changed_on_the_way(self):
+        """El conflicto viaja hasta quien decide (la ventana, la línea de
+        órdenes). Si alguien pudiera cambiarle la dirección por el
+        camino, se publicaría en un sitio distinto del que se enseñó."""
+        conflicto = remotes.find_conflict(str(self.proj), self.b)
+        with self.assertRaises(dataclasses.FrozenInstanceError):
+            conflicto.current = self.b
+        with self.assertRaises(dataclasses.FrozenInstanceError):
+            conflicto.wanted = self.a
+        self.assertEqual((conflicto.current, conflicto.wanted),
+                         (self.a, self.b))
+
     def test_a_folder_without_remote_or_inside_another_repo(self):
         nueva = Path(self.tmp) / "nueva"
         write(nueva, "x.txt")
@@ -207,6 +222,63 @@ class FindConflictTests(GuardCase):
         sub = self.proj / "sub"
         write(sub, "y.txt")
         self.assertIsNone(remotes.find_conflict(str(sub), self.b))
+
+
+class WhenGitCannotTellTheOrigin(GuardCase):
+    """«No tiene remoto» es una respuesta; que git falle al preguntarlo
+    no lo es. Si se tomara por la misma, una carpeta que ya publica en A
+    se publicaría en B sin preguntar."""
+
+    PREGUNTA = ["remote", "get-url", "origin"]
+
+    def test_no_remote_is_an_answer(self):
+        nueva = init_repo(Path(self.tmp) / "sin-remoto")
+        self.assertEqual(Git().remote_url(nueva), "")
+        self.assertEqual(remotes.folder_remote(nueva), "")
+        self.assertIsNone(remotes.find_conflict(nueva, self.b))
+
+    def test_a_failure_is_not(self):
+        for codigo in (GIT_FATAL, 1, 3, -9):
+            with self.subTest(codigo=codigo):
+                with failing_git(self.PREGUNTA, code=codigo):
+                    with self.assertRaises(StepError) as error:
+                        Git().remote_url(str(self.proj))
+                    self.assertEqual(str(error.exception),
+                                     "Falló: git remote get-url origin")
+                    with self.assertRaises(StepError):
+                        remotes.folder_remote(str(self.proj))
+                    with self.assertRaises(StepError):
+                        remotes.find_conflict(str(self.proj), self.b)
+
+    def test_publishing_stops_instead_of_going_to_the_other_repository(self):
+        antes = snapshot(self.proj)
+        puntas = self.tips()
+        for automatica in (False, True):
+            with self.subTest(automatica=automatica):
+                with failing_git(self.PREGUNTA, code=GIT_FATAL):
+                    r = publish(self.job(self.b, auto=automatica),
+                                self.callbacks())
+                self.assertEqual(r.status, "error", r.message)
+                self.assertEqual(r.message,
+                                 "Falló: git remote get-url origin")
+                self.assertEqual(self.asked, [])
+                self.assertEqual(self.tips(), puntas)
+                self.assertEqual(self.origin(), self.a)
+                self.assertEqual(snapshot(self.proj), antes)
+
+    def test_neither_does_a_release_or_bringing_changes(self):
+        git(self.proj, "add", "-A")
+        git(self.proj, "commit", "-q", "--no-gpg-sign", "-m", "al día")
+        with failing_git(self.PREGUNTA, code=GIT_FATAL):
+            creada = release.create_release(str(self.proj), self.b, "ana",
+                                            "b", token="x", tag="v1.0.0",
+                                            attach_zip=False)
+            with self.assertRaises(StepError):
+                sync.inspect(str(self.proj), self.b)
+        self.assertEqual(creada.status, "error")
+        self.assertEqual(creada.message, "Falló: git remote get-url origin")
+        self.assertEqual(self.origin(), self.a)
+        self.assertEqual(git(self.proj, "tag", "--list").strip(), "")
 
 
 class PublishGuardTests(GuardCase):

@@ -222,7 +222,7 @@ class BulkDownloadsSurviveOddRepositories(unittest.TestCase):
                 if "malo" in url:
                     raise RuntimeError("boom")
                 Path(carpeta).mkdir(parents=True)
-                (Path(carpeta) / "f").write_text("x")
+                (Path(carpeta) / "f").write_text("x", encoding="utf-8")
                 return "ok", 0.1, ""
             repos = [{"name": n, "clone_url": f"https://github.com/u/{n}"}
                      for n in ("bueno1", "malo", "bueno2")]
@@ -284,13 +284,13 @@ class SnapshotsAreAllOrNothing(unittest.TestCase):
                                                branch="main",
                                                opener=self.opener, sha="v1")
         self.assertEqual(estado, "ok")
-        (destino / "mio.txt").write_text("lo que añadí yo")
+        (destino / "mio.txt").write_text("lo que añadí yo", encoding="utf-8")
         with mock.patch.object(snapshot, "fetch_snapshot",
                                side_effect=RuntimeError("inesperado")):
             with self.assertRaises(RuntimeError):
                 snapshot.update_snapshot("u", "r", destino, branch="main",
                                          sha_remoto="v2")
-        self.assertEqual((destino / "mio.txt").read_text(), "lo que añadí yo")
+        self.assertEqual((destino / "mio.txt").read_text(encoding="utf-8"), "lo que añadí yo")
         self.assertEqual([p.name for p in self.tmp.iterdir()], ["repo"])
 
     def test_branch_names_cannot_break_the_url(self):

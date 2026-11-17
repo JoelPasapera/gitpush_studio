@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
 """Pruebas de las partes puras del núcleo (no necesitan git)."""
 
+import io
 import json
 import os
+import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
@@ -382,13 +384,13 @@ class GitignoreEditTests(unittest.TestCase):
         from gitpush_studio.core.ignore import append_gitignore
         with tempfile.TemporaryDirectory() as d:
             ajeno = Path(d) / "ajeno.txt"
-            ajeno.write_text("NO TOCAR\n")
+            ajeno.write_text("NO TOCAR\n", encoding="utf-8")
             proj = Path(d) / "proj"
             proj.mkdir()
             os.symlink(str(ajeno), str(proj / ".gitignore"))
             with self.assertRaises(StepError):
                 append_gitignore(proj, ["*.tmp"])
-            self.assertEqual(ajeno.read_text(), "NO TOCAR\n")
+            self.assertEqual(ajeno.read_text(encoding="utf-8"), "NO TOCAR\n")
 
 
 class CliTests(unittest.TestCase):
@@ -400,20 +402,75 @@ class CliTests(unittest.TestCase):
 
         def explota(_a):
             raise BrokenPipeError(32, "Broken pipe")
-        with mock.patch.object(cli, "build_parser") as parser:
-            parser.return_value.parse_args.return_value = \
-                SimpleNamespace(fn=explota)
-            self.assertEqual(cli.main([]), 0)      # sin propagar
+        # La salida estándar de ESTA prueba es un archivo aparte: la orden
+        # la manda al vacío, y si fuera la de verdad, todo lo que la suite
+        # escribiera después se perdería sin avisar.
+        with tempfile.TemporaryDirectory() as carpeta:
+            ruta = Path(carpeta) / "salida.txt"
+            with open(ruta, "w", encoding="utf-8") as falsa, \
+                    mock.patch.object(sys, "stdout", falsa), \
+                    mock.patch.object(cli, "build_parser") as parser:
+                parser.return_value.parse_args.return_value = \
+                    SimpleNamespace(fn=explota)
+                self.assertEqual(cli.main([]), 0)      # sin propagar
+                # Lo que se escriba ya no llega a ningún sitio.
+                falsa.write("no debería verse\n")
+                falsa.flush()
+            self.assertEqual(ruta.read_text(encoding="utf-8"), "")
+
+    def test_silencing_survives_an_output_without_a_descriptor(self):
+        # Una salida que no es un archivo de verdad (un búfer en memoria,
+        # como en una consola integrada): no hay nada que redirigir.
+        from gitpush_studio import cli
+        with mock.patch.object(sys, "stdout", io.StringIO()):
+            cli._silenciar_salida()                # sin lanzar
+
+    def test_a_symbol_the_output_cannot_write_is_not_a_crash(self):
+        # Windows, con la salida redirigida a un archivo: se escribe en
+        # la codificación ANSI del sistema, que no tiene «✔».
+        import tempfile
+        from gitpush_studio import cli
+        crudo = io.BytesIO()
+        salida = io.TextIOWrapper(crudo, encoding="cp1252", errors="strict")
+        with tempfile.TemporaryDirectory() as carpeta, \
+                mock.patch.object(sys, "stdout", salida):
+            codigo = cli.main(["scan", carpeta])
+            salida.flush()
+        self.assertEqual(codigo, 0)
+        lineas = crudo.getvalue().decode("cp1252").splitlines()
+        self.assertEqual(lineas[-1],
+                         "? Sin archivos grandes ni secretos a la vista.")
+
+    def test_an_output_that_was_already_tolerant_is_left_as_it_is(self):
+        from gitpush_studio import cli
+        ya = io.TextIOWrapper(io.BytesIO(), encoding="cp1252",
+                              errors="backslashreplace")
+        estricta = io.TextIOWrapper(io.BytesIO(), encoding="cp1252",
+                                    errors="strict")
+        with mock.patch.object(sys, "stdout", estricta), \
+                mock.patch.object(sys, "stderr", ya):
+            cli.tolerant_output()
+        self.assertEqual(ya.errors, "backslashreplace")
+        self.assertEqual(estricta.errors, "replace")
+        self.assertEqual(estricta.encoding.lower(), "cp1252")
+        # Sin salida (una aplicación de ventanas) o con una que no es de
+        # texto, no hay nada que hacer y no falla.
+        with mock.patch.object(sys, "stdout", None), \
+                mock.patch.object(sys, "stderr", io.StringIO()):
+            cli.tolerant_output()
 
     def test_ctrl_c_is_reported_and_not_a_traceback(self):
         from gitpush_studio import cli
 
         def corta(_a):
             raise KeyboardInterrupt
-        with mock.patch.object(cli, "build_parser") as parser:
+        salida = io.StringIO()
+        with mock.patch.object(cli, "build_parser") as parser, \
+                mock.patch.object(sys, "stdout", salida):
             parser.return_value.parse_args.return_value = \
                 SimpleNamespace(fn=corta)
             self.assertEqual(cli.main([]), 130)
+        self.assertIn("Interrumpido", salida.getvalue())
 
     def test_every_subcommand_is_reachable(self):
         from gitpush_studio import cli

@@ -20,7 +20,6 @@ sirve para comparar versiones y para encontrar cuellos de botella.
 """
 
 import argparse
-import os
 import random
 import shutil
 import subprocess

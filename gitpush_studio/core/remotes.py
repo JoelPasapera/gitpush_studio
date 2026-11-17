@@ -70,6 +70,9 @@ def folder_remote(folder: str, git: Optional[Git] = None) -> str:
     Solo cuenta un repositorio de la propia carpeta (con su `.git`): una
     subcarpeta de otro repositorio heredaría el «origin» del de arriba, y
     publicarla crea un repositorio nuevo dentro, sin remoto todavía.
+
+    Lanza StepError si git no puede decirlo (ver `Git.remote_url`): «no
+    lo sé» no es «no tiene».
     """
     if not folder or not (Path(folder) / ".git").exists():
         return ""
@@ -139,7 +142,8 @@ def configured_origin(folder: str) -> str:
 def find_conflict(folder: str, url: str,
                   git: Optional[Git] = None) -> Optional[RemoteConflict]:
     """El conflicto entre el «origin» de `folder` y `url`, o None si la
-    carpeta no tiene remoto todavía o ya es ese mismo repositorio."""
+    carpeta no tiene remoto todavía o ya es ese mismo repositorio.
+    Lanza StepError si git no puede decir cuál es el «origin»."""
     wanted = (url or "").strip()
     if not wanted:
         return None

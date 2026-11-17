@@ -127,7 +127,7 @@ class TheTxtStaysWhereItBelongs(unittest.TestCase):
 
     def test_links_to_files_outside_are_described_not_copied(self):
         secreto = self.tmp / "id_ed25519"
-        secreto.write_text("-----BEGIN OPENSSH PRIVATE KEY-----\nSECRETO\n")
+        secreto.write_text("-----BEGIN OPENSSH PRIVATE KEY-----\nSECRETO\n", encoding="utf-8")
         os.symlink(str(secreto), str(self.proj / "notes.md"))
         os.symlink(str(self.tmp / "no-existe"), str(self.proj / "roto.md"))
         for use_git in (False, True):

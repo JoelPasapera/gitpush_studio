@@ -32,7 +32,7 @@ def make_bare(where, name):
 
 def remote_files(bare, ref="main"):
     p = subprocess.run(["git", "ls-tree", "-r", "--name-only", ref],
-                       cwd=bare, capture_output=True, text=True)
+                       cwd=bare, capture_output=True, text=True, encoding="utf-8")
     return sorted(x for x in p.stdout.splitlines() if x)
 
 
@@ -351,7 +351,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertTrue(r.html_url.endswith("/releases/tag/v1.0.0"))
         self.assertIn("v1.0.0", subprocess.run(["git", "tag"], cwd=self.bare,
                                                capture_output=True,
-                                               text=True).stdout)
+                                               text=True, encoding="utf-8").stdout)
         self.assertEqual(self.calls[0][:2], ("POST", "/repos/ana/proj/releases"))
         self.assertEqual(self.calls[0][2]["name"], "Primera")
         self.assertEqual(self.calls[1][:3], ("upload", 77, "proj-v1.0.0.zip"))

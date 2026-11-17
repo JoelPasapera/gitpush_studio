@@ -24,7 +24,12 @@ GUIDE = (
          "GitHub los repositorios que falten, y cada proyecto trae "
          "marcada la casilla para unirlo además en un único .txt, que se "
          "queda en tu equipo y no se sube. Desmarca la casilla de su número "
-         "para no publicar un proyecto esta vez sin borrarlo de la lista."),
+         "para no publicar un proyecto esta vez sin borrarlo de la lista. "
+         "Lo que se ignora se edita en la propia ventana y vale para "
+         "todos; cada proyecto conserva además lo suyo (lo de sus perfiles "
+         "y lo que ya dejaba fuera: su «🙈» lo enseña). Si quitas algo que "
+         "un proyecto ya dejaba fuera, te pregunta antes de volver a "
+         "subirlo."),
         ("🛡  Analizar",
          "revisa la carpeta en busca de archivos enormes y de "
          "contraseñas o claves, antes de que se suban. Si un archivo pasa "

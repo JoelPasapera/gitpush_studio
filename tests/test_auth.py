@@ -12,11 +12,12 @@ import base64
 import subprocess
 import unittest
 
+from gitpush_studio.core.errors import StepError
 from gitpush_studio.core.git import (auth_env, looks_like_auth_error,
                                      push_error_message)
 from gitpush_studio.core.publish import (Callbacks, PublishContext,
                                          PublishJob, step_branch_and_remote,
-                                         step_push)
+                                         step_identity, step_push)
 
 TOKEN = "ghp_" + "a" * 36
 URL = "https://github.com/ana/proyecto.git"
@@ -25,9 +26,12 @@ URL = "https://github.com/ana/proyecto.git"
 class FakeGit:
     """Registra cada llamada y devuelve resultados preparados."""
 
-    def __init__(self, results=None):
+    def __init__(self, results=None, failures_on="stderr"):
         self.calls = []            # (args, env_extra)
         self.results = list(results or [])
+        # Git cuenta sus fallos por la salida de error; quien los lee
+        # mira también la normal, por si acaso.
+        self.failures_on = failures_on
 
     def run(self, args, cwd=None, check=True, timeout=None, env_extra=None,
             echo=True, register=None):
@@ -36,6 +40,12 @@ class FakeGit:
             code, out = self.results.pop(0)
         else:
             code, out = 0, ""
+        if code != 0 and check:
+            # Como git de verdad: quien pide «check» se entera con una
+            # excepción, no mirando el código.
+            raise StepError("Falló: git " + " ".join(args))
+        if code != 0 and self.failures_on == "stderr":
+            return subprocess.CompletedProcess(args, code, "", out)
         return subprocess.CompletedProcess(args, code, out, "")
 
     # lo que usan los pasos, sin tocar disco
@@ -52,9 +62,10 @@ class FakeGit:
         return ["main"]
 
 
-def context(token=TOKEN, results=None, **job_kw):
+def context(token=TOKEN, results=None, failures_on="stderr", **job_kw):
     job = PublishJob(folder="/tmp/x", url=URL, token=token, **job_kw)
-    return PublishContext(job, Callbacks(), git=FakeGit(results))
+    return PublishContext(job, Callbacks(),
+                          git=FakeGit(results, failures_on))
 
 
 def env_of(call):
@@ -149,6 +160,19 @@ class PublishUsesTheTokenTests(unittest.TestCase):
         for call in fetch + push:
             self.assertIn("basic ", header(env_of(call)))
 
+    def test_only_the_commands_that_talk_to_github_carry_it(self):
+        """Lo que no sale de tu equipo (apuntar quién eres, preparar el
+        repositorio) no necesita el token, así que no lo lleva."""
+        ctx = context(user="Ana", email="ana@x.y")
+        step_identity(ctx)
+        step_branch_and_remote(ctx)
+        step_push(ctx)
+        con_cabecera = sorted({args[0] for args, env in ctx.git.calls if env})
+        sin_cabecera = sorted({args[0] for args, env in ctx.git.calls
+                               if not env})
+        self.assertEqual(con_cabecera, ["fetch", "push"])
+        self.assertIn("config", sin_cabecera)
+
     def test_the_token_never_appears_in_the_command_line(self):
         ctx = context()
         step_branch_and_remote(ctx)
@@ -181,13 +205,45 @@ class PublishUsesTheTokenTests(unittest.TestCase):
         self.assertEqual(ctx.auth, {})
 
     def test_push_retries_once_without_the_token(self):
-        ctx = context(results=[(1, "remote: Permission denied"), (0, "")])
+        for por_donde in ("stderr", "stdout"):
+            with self.subTest(el_fallo_sale_por=por_donde):
+                ctx = context(results=[(1, "remote: Permission denied"),
+                                       (0, "")], failures_on=por_donde)
+                ctx.remote_exists = True
+                step_push(ctx)                       # no lanza
+                push = [c for c in ctx.git.calls if c[0][:1] == ["push"]]
+                self.assertEqual(len(push), 2)
+                self.assertIn("basic ", header(env_of(push[0])))
+                self.assertEqual(env_of(push[1]), {})
+                # Y el token rechazado deja de usarse en esta publicación.
+                self.assertEqual(ctx.auth, {})
+
+    def test_if_the_retry_fails_too_the_reason_is_explained(self):
+        """Sin el token tampoco: se cuenta por qué falló el push, con las
+        palabras de siempre, no «falló la orden tal»."""
+        rechazo = "remote: Permission denied"
+        ctx = context(results=[(1, rechazo), (1, rechazo)])
         ctx.remote_exists = True
-        step_push(ctx)                               # no lanza
-        push = [c for c in ctx.git.calls if c[0][:1] == ["push"]]
-        self.assertEqual(len(push), 2)
-        self.assertIn("basic ", header(env_of(push[0])))
-        self.assertEqual(env_of(push[1]), {})
+        with self.assertRaises(StepError) as cm:
+            step_push(ctx)
+        self.assertEqual(str(cm.exception),
+                         push_error_message(rechazo.lower()))
+        self.assertNotIn("Falló: git", str(cm.exception))
+        self.assertEqual(len([c for c in ctx.git.calls
+                              if c[0][:1] == ["push"]]), 2)
+
+    def test_a_branch_still_missing_without_the_token_is_a_first_time(self):
+        """Con el token rechazado se pregunta otra vez sin él. Si entonces
+        resulta que la rama no existe, es una primera publicación: no un
+        fallo."""
+        ctx = context(results=[
+            (128, "fatal: Authentication failed"),
+            (128, "fatal: couldn't find remote ref refs/heads/main")])
+        step_branch_and_remote(ctx)                  # no lanza
+        self.assertFalse(ctx.remote_exists)
+        self.assertEqual(ctx.auth, {})
+        self.assertEqual(len([c for c in ctx.git.calls
+                              if c[0][:1] == ["fetch"]]), 2)
 
     def test_a_non_auth_failure_is_not_retried(self):
         ctx = context(results=[(1, "! [rejected] non-fast-forward")])

@@ -3,10 +3,17 @@
 
 Una fila por proyecto: una casilla para publicarlo o no en esta tanda
 (la fila desmarcada se queda en la lista con sus datos, para otra vez),
-su carpeta, el nombre de su repositorio y si además se quiere su TXT
-(marcado por defecto). Lo demás —rama, modo, licencia, mensaje, lo que
-se ignora— se toma del formulario principal y se aplica a todos, así que
-no hay que repetir nada.
+su carpeta, el nombre de su repositorio, cuánto deja fuera («🙈 N») y si
+además se quiere su TXT (marcado por defecto). Lo demás —rama, modo,
+licencia, mensaje— se toma del formulario principal y se aplica a todos,
+así que no hay que repetir nada.
+
+Lo que se ignora se ve y se edita AQUÍ (la ventana principal queda
+bloqueada mientras esta está abierta): el cuadro del diálogo es el mismo
+de la ventana principal y vale para todos; cada proyecto conserva además
+lo suyo (sus perfiles y lo que ya dejaba fuera). Si quitas algo que un
+proyecto ya dejaba fuera, antes de publicar se pregunta si vuelve a
+subirse (ver `core.batch_ignore`).
 
 El diálogo solo recoge datos y los comprueba. `core.batch.plan_batch` es
 quien resuelve las URLs y crea en GitHub los repositorios que falten, en
@@ -15,25 +22,31 @@ cola que ya existe (`PublishController`).
 """
 
 from pathlib import Path
-from tkinter import filedialog
+from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
 
+from ... import APP_NAME
 from ...core.batch import (BatchEntry, plan_batch, project_folders,
                            selected_entries, suggest_for_folder,
                            validate_entries)
-from ...core.fs import normalize_path
+from ...core.batch_ignore import (KEPT_KEY, describe_candidates,
+                                  plan_ignores, remember_kept)
+from ...core.fs import folder_key, normalize_path
 from ..base import WorkerDialog
-from ..theme import (AMBER, BORDER, GREEN_T, MUTED, PANEL, PANEL2, RED, TEXT)
+from ..theme import (AMBER, BG, BORDER, GREEN_T, MUTED, PANEL, PANEL2, RED,
+                     TEXT)
 from ..widgets import (button, checkbox, entry, hint, option_menu, panel,
                        scrollable, segmented, separator, set_text, shorten)
 
 MAX_ROWS = 50
+# Cuántos patrones se enseñan al pulsar el «🙈» de una fila.
+MAX_SHOWN = 12
 
 
 class ProjectRow:
     """Una fila: ¿publicar? + número · carpeta · nombre del repositorio ·
-    TXT · quitar.
+    lo que deja fuera («🙈 N») · TXT · quitar.
 
     No hereda de ningún widget a propósito: así ningún método suyo puede
     tapar uno de tkinter (`update`, `destroy`…).
@@ -44,11 +57,13 @@ class ProjectRow:
     """
 
     def __init__(self, parent, fonts, entry_data, on_remove, on_changed,
-                 on_toggle=None):
+                 on_toggle=None, on_ignores=None):
         self.fonts = fonts
         self.data = entry_data
         self.on_changed = on_changed
         self.on_toggle = on_toggle or (lambda: True)
+        # Qué hacer al pulsar «🙈»: enseñar lo que esta fila deja fuera.
+        self.on_ignores = on_ignores or (lambda _row: None)
         self.frame = ctk.CTkFrame(parent, fg_color=PANEL2, corner_radius=10,
                                   border_width=1, border_color=BORDER)
         self.frame.pack(fill="x", padx=16, pady=(0, 8))
@@ -77,13 +92,19 @@ class ProjectRow:
         self.e_repo = entry(bottom, fonts, "nombre-del-repositorio")
         self.e_repo.configure(height=30)
         self.e_repo.grid(row=0, column=1, sticky="ew", padx=(8, 10))
+        # Cuánto deja fuera este proyecto (lo común, lo suyo y lo que ya
+        # dejaba fuera); al pulsarlo se ve la lista.
+        self.btn_ignores = button(bottom, fonts, "🙈 0",
+                                  lambda: self.on_ignores(self), width=64,
+                                  height=30, kind="ghost", font=fonts.small)
+        self.btn_ignores.grid(row=0, column=2, sticky="w", padx=(0, 10))
         self.v_txt = ctk.BooleanVar(value=bool(entry_data.consolidate))
         self.chk_txt = checkbox(bottom, fonts, "📄 unir en un .txt",
                                 self.v_txt, command=self._txt_toggled)
-        self.chk_txt.grid(row=0, column=2, sticky="w", padx=(0, 10))
+        self.chk_txt.grid(row=0, column=3, sticky="w", padx=(0, 10))
         button(bottom, fonts, "🗑", lambda: on_remove(self), width=36,
                height=30, kind="ghost", text_color=AMBER, font=fonts.small
-               ).grid(row=0, column=3, sticky="e")
+               ).grid(row=0, column=4, sticky="e")
 
         set_text(self.e_folder, entry_data.folder)
         set_text(self.e_repo, entry_data.repo)
@@ -133,6 +154,10 @@ class ProjectRow:
 
     def set_number(self, n):
         self.chk_pub.configure(text=f"{n}.")
+
+    def set_left_out(self, n):
+        """Cuántos patrones deja fuera este proyecto."""
+        self.btn_ignores.configure(text=f"🙈 {n}")
 
     def set_publish(self, value):
         self.v_pub.set(bool(value))
@@ -276,6 +301,17 @@ class BatchPublishDialog(WorkerDialog):
         self.seg_mode = segmented(rowb, f, ["Espejo", "Agregar / editar"],
                                   height=30, font=f.small)
         self.seg_mode.pack(side="left")
+        # El cuadro de ignorar, aquí mismo: el de la ventana principal (que
+        # queda bloqueada mientras esta está abierta), para todos.
+        ctk.CTkLabel(c3, text="🙈  Archivos y carpetas a ignorar (en todos):",
+                     font=f.small, text_color=MUTED
+                     ).pack(anchor="w", padx=16, pady=(10, 0))
+        self.t_ignore = ctk.CTkTextbox(
+            c3, height=84, font=f.mono, corner_radius=8, fg_color=BG,
+            border_color=BORDER, border_width=1, text_color=TEXT,
+            wrap="none", scrollbar_button_color=BORDER)
+        self.t_ignore.pack(fill="x", padx=16, pady=(4, 0))
+        self.t_ignore.bind("<KeyRelease>", lambda _e: self._refresh_ignores())
         self.lbl_common = ctk.CTkLabel(c3, text="", font=f.small,
                                        text_color=MUTED, justify="left",
                                        wraplength=680)
@@ -320,6 +356,7 @@ class BatchPublishDialog(WorkerDialog):
                  or "main")
         mode = saved.get("mode") or state.get("mode") or "mirror"
         self.seg_mode.set("Espejo" if mode == "mirror" else "Agregar / editar")
+        self._load_ignore_box()
         self._describe_common(state)
 
         proyectos = saved.get("projects") or []
@@ -341,16 +378,139 @@ class BatchPublishDialog(WorkerDialog):
 
     def _describe_common(self, state):
         licencia = state.get("license") or "ninguna"
-        patrones = len([ln for ln in (state.get("ignore") or "").splitlines()
-                        if ln.strip()])
         vista = "sí" if state.get("preview", True) else "no"
         self.lbl_common.configure(
-            text=f"Del formulario principal: licencia {licencia} · "
-                 f"{patrones} patrón(es) en el cuadro de ignorar · "
+            text="Lo del cuadro se aplica a todos, y cada proyecto conserva "
+                 "además lo suyo (lo de sus perfiles y lo que ya dejaba "
+                 "fuera): pulsa el «🙈» de una fila para verlo. Si quitas "
+                 "algo que un proyecto ya dejaba fuera, al publicar te "
+                 "pregunto antes de volver a subirlo.\n"
+                 f"Del formulario principal: licencia {licencia} · "
                  f"revisión de seguridad "
                  f"{'sí' if state.get('check', True) else 'no'} · vista "
                  f"previa {vista}. La vista previa pregunta una vez por "
                  "proyecto, de una en una.")
+
+    # ================================================================ #
+    #  Lo que se ignora                                                #
+    # ================================================================ #
+    def _load_ignore_box(self):
+        """El cuadro del diálogo empieza con el de la ventana principal."""
+        texto = "\n".join(self.app.ignore_lines())
+        self.t_ignore.delete("1.0", "end")
+        self.t_ignore.insert("1.0", texto + "\n" if texto else "")
+
+    def ignore_lines(self):
+        """Las líneas del cuadro del diálogo (lo común)."""
+        return [ln.strip() for ln in
+                self.t_ignore.get("1.0", "end").splitlines() if ln.strip()]
+
+    def _apply_ignore_box(self):
+        """El cuadro del diálogo pasa a la ventana principal: es el mismo
+        cuadro, y lo que ves aquí es lo que se publica (y lo que verás al
+        volver)."""
+        texto = "\n".join(self.ignore_lines())
+        self.app.t_ignore.delete("1.0", "end")
+        self.app.t_ignore.insert("1.0", texto + "\n" if texto else "")
+
+    def _plans(self, rows):
+        """Lo que deja fuera cada fila (sin preguntar nada ni tocar el
+        cuadro): para los contadores «🙈 N»."""
+        carpetas = [r.collect().folder for r in rows]
+        existentes = [c for c in carpetas if c and Path(c).is_dir()]
+        return plan_ignores(existentes, self.ignore_lines(),
+                            self.app.profiles,
+                            self.app.config_data.get(KEPT_KEY),
+                            form_folder=normalize_path(
+                                self.app.e_folder.get()))
+
+    def _refresh_ignores(self):
+        """Pone al día el «🙈 N» de cada fila."""
+        comunes = self.ignore_lines()
+        planes = self._plans([r for r in self.rows if not r.is_empty()])
+        for row in self.rows:
+            plan = planes.get(row.collect().folder_key())
+            row.set_left_out(len(plan.left_out(comunes)) if plan
+                             else len(comunes))
+
+    def _show_ignores(self, row):
+        """Lo que deja fuera una fila, en la línea de estado: lo común, lo
+        de sus perfiles y lo que ya dejaba fuera."""
+        if row.is_empty():
+            self.status("Esa fila no tiene carpeta todavía.", AMBER)
+            return
+        comunes = self.ignore_lines()
+        plan = self._plans([row]).get(row.collect().folder_key())
+        if plan is None:
+            self.status(f"«{row.collect().label}»: con la carpeta que no "
+                        f"existe, solo lo del cuadro ({len(comunes)}).",
+                        AMBER)
+            return
+        todo = plan.left_out(comunes)
+        muestra = ", ".join(todo[:MAX_SHOWN])
+        if len(todo) > MAX_SHOWN:
+            muestra += f" y {len(todo) - MAX_SHOWN} más"
+        partes = []
+        if plan.own:
+            partes.append("de sus perfiles: " + ", ".join(plan.own))
+        ya = [p for p in plan.excluded if p not in comunes
+              and p not in plan.own]
+        if ya:
+            partes.append("ya los dejaba fuera: " + ", ".join(ya))
+        detalle = f" ({'; '.join(partes)})" if partes else ""
+        self.status(f"🙈 «{row.collect().label}» deja fuera {len(todo)}: "
+                    f"{muestra or 'nada'}{detalle}.", MUTED)
+
+    def _decide_releases(self, elegidas):
+        """Antes de publicar: lo que cada proyecto deja fuera además de lo
+        común (sus perfiles) y, si alguno dejaba fuera algo que ya no
+        pide nadie, se PREGUNTA si vuelve a publicarse. «No» por defecto:
+        se apunta y no se vuelve a preguntar (en el proyecto del
+        formulario, vuelve al cuadro, como al publicarlo solo)."""
+        app = self.app
+        formulario = normalize_path(app.e_folder.get())
+        clave_formulario = folder_key(formulario)
+        liberadas = []
+        if formulario and Path(formulario).is_dir() and clave_formulario in {
+                e.folder_key() for e in elegidas}:
+            liberadas = app.released_ignores(formulario, app.ignore_lines())
+            # La primera vez que se mira esa carpeta, su lista pasa al cuadro
+            # principal sin preguntar nada: aquí también tiene que verse (un
+            # reintento la borraría y parecería quitada a propósito).
+            self._load_ignore_box()
+        planes = plan_ignores([e.folder for e in elegidas],
+                              app.ignore_lines(), app.profiles,
+                              app.config_data.get(KEPT_KEY),
+                              form_folder=formulario,
+                              form_released=liberadas)
+        dudas = []
+        for e in elegidas:
+            plan = planes.get(e.folder_key())
+            e.ignore = plan.own if plan else ()
+            if plan and plan.candidates:
+                dudas.append((e, plan.candidates))
+        if not dudas:
+            return
+        volver = messagebox.askyesno(
+            APP_NAME, describe_candidates([(e.label, c) for e, c in dudas]),
+            default="no")
+        if volver:
+            for e, candidatas in dudas:
+                e.release = tuple(candidatas)
+            return
+        guardado = app.config_data.get(KEPT_KEY)
+        al_cuadro = []
+        for e, candidatas in dudas:
+            if e.folder_key() == clave_formulario:
+                al_cuadro.extend(candidatas)
+            else:
+                guardado = remember_kept(guardado, e.folder, candidatas)
+        app.config_data[KEPT_KEY] = guardado
+        if al_cuadro:
+            app.add_ignore_patterns(al_cuadro, note="Siguen fuera (vuelven "
+                                                    "al cuadro): ")
+            self._load_ignore_box()
+        app.save_config()
 
     # ================================================================ #
     #  Filas                                                           #
@@ -360,7 +520,8 @@ class BatchPublishDialog(WorkerDialog):
             return None
         row = ProjectRow(self.list_frame, self.fonts, entry_data,
                          self._remove_row, self._changed,
-                         on_toggle=lambda: not self._busy())
+                         on_toggle=lambda: not self._busy(),
+                         on_ignores=self._show_ignores)
         self.rows.append(row)
         return row
 
@@ -484,6 +645,7 @@ class BatchPublishDialog(WorkerDialog):
         self.v_all_pub.set(bool(usables) and len(marcadas) == len(usables))
         self.v_all_txt.set(bool(marcadas)
                            and all(r.wants_txt() for r in marcadas))
+        self._refresh_ignores()
         if self.running:
             return                     # el botón dice «Preparando…»
         n = len(marcadas)
@@ -534,6 +696,9 @@ class BatchPublishDialog(WorkerDialog):
                 self._remember(self._entries())
             except Exception:                                # noqa: BLE001
                 pass
+            # Lo escrito en el cuadro de ignorar tampoco se pierde: es el
+            # mismo de la ventana principal.
+            self._apply_ignore_box()
         super().close()
 
     def _publish(self):
@@ -562,6 +727,10 @@ class BatchPublishDialog(WorkerDialog):
             self.status("Sin token hace falta tu nombre de usuario de "
                         "GitHub.", RED)
             return
+        # Lo que se ignora: el cuadro de aquí es el de la ventana
+        # principal; después, lo de cada proyecto y lo que vuelve a subir.
+        self._apply_ignore_box()
+        self._decide_releases(elegidas)
         state = dict(self.app.collect_state())
         state["branch"] = self.e_branch.get().strip() or "main"
         state["mode"] = ("mirror" if self.seg_mode.get() == "Espejo"

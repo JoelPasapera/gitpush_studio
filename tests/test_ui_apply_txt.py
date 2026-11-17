@@ -48,16 +48,16 @@ class ApplyTxtDialogTests(HeadlessCase):
         self.assertEqual(dlg.selected_paths(), ["app.js"])
         self.assertEqual(dlg.btn_apply.cget("state"), "normal")
         self.assertIn("Aplicar 1 archivo", dlg.btn_apply.cget("text"))
-        self.assertEqual((self.proj / "app.js").read_text(), "console.log(1)\n")
+        self.assertEqual((self.proj / "app.js").read_text(encoding="utf-8"), "console.log(1)\n")
         tkstub.Messagebox.ANSWER = True
         dlg._apply()
         tkstub.Scheduler.pump(lambda: not dlg.running)
-        self.assertEqual((self.proj / "app.js").read_text(), "console.log(2)\n")
+        self.assertEqual((self.proj / "app.js").read_text(encoding="utf-8"), "console.log(2)\n")
         self.assertIn("Aplicado", dlg.lbl_status.text)
         self.assertIn("TXT aplicado", self.console())
         backups = list((Path(self.tmp) / "respaldos").iterdir())
         self.assertEqual(len(backups), 1)
-        self.assertEqual((backups[0] / "app.js").read_text(),
+        self.assertEqual((backups[0] / "app.js").read_text(encoding="utf-8"),
                          "console.log(1)\n")
         # Lo revisado ya no vale: para aplicar más hay que revisar otra vez.
         self.assertEqual(dlg.btn_apply.cget("state"), "disabled")
@@ -69,7 +69,7 @@ class ApplyTxtDialogTests(HeadlessCase):
         tkstub.Messagebox.ANSWER = False
         dlg._apply()
         self.assertFalse(dlg.running)
-        self.assertEqual((self.proj / "app.js").read_text(), "console.log(1)\n")
+        self.assertEqual((self.proj / "app.js").read_text(encoding="utf-8"), "console.log(1)\n")
         self.assertFalse((Path(self.tmp) / "respaldos").exists())
         dlg.destroy()
 

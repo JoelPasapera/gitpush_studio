@@ -165,7 +165,9 @@ def restore_version(folder, sha, git=None, log=None, identity=None):
         guardia.verify()
         say(f"⏪ Restaurando la versión {short}…", "out")
         git.run(["read-tree", "--reset", "-u", full], cwd=folder)
-        sobran = untracked(git, folder)
+        # Lo que sobra se quita al final y solo si está en la copia. Si
+        # git no sabe decir qué sobra, no se quita nada.
+        sobran = untracked(git, folder, check=False)
         conservados = []
         if sobran:
             _, conservados = remove_verified(git, folder, backup, sobran)
@@ -254,11 +256,30 @@ def restore_backup(folder, ref, git=None, log=None, identity=None):
         return RestoreResult("error", msg, backup)
 
 
+def is_backup_branch(git, folder, ref):
+    """¿Es `ref` una RAMA de respaldo de esta carpeta?
+
+    Si git no puede contestar, lanza StepError (lo hace `git.sha`). No
+    vale suponer que no: un respaldo tomado por una versión se
+    restauraría con un commit, y lo que guardaba sin publicar (un .env
+    ignorado) llegaría a GitHub en la siguiente publicación.
+    """
+    nombre = str(ref)
+    if not nombre.startswith(BACKUP_PREFIX):
+        return False
+    return bool(git.sha(folder, "refs/heads/" + nombre))
+
+
 def restore(folder, ref, git=None, log=None, identity=None):
     """Restaura una versión o recupera un respaldo, según lo que sea `ref`."""
     git = git or Git(log=log)
-    if str(ref).startswith(BACKUP_PREFIX) and \
-            ref in set(git.local_branches(folder)):
+    try:
+        es_respaldo = is_backup_branch(git, folder, ref)
+    except StepError as e:
+        if log:
+            log("✖ " + str(e), "err")
+        return RestoreResult("error", str(e))
+    if es_respaldo:
         return restore_backup(folder, ref, git=git, log=log,
                               identity=identity)
     return restore_version(folder, ref, git=git, log=log, identity=identity)

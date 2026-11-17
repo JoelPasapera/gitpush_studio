@@ -4,8 +4,21 @@
 Cuando la carpeta ya es un repositorio, la fuente de verdad es git
 (véase `git.Git.list_files`): esta implementación se usa para carpetas
 sin repositorio y para aplicar el cuadro de ignorar sobre listas
-planas. Simplificaciones conocidas: no admite negaciones («!»), trata
-«**» como «*» y compara sin distinguir mayúsculas.
+planas. Simplificaciones conocidas, todas por el lado seguro (dejan
+fuera de más, nunca de menos):
+
+  · no admite negaciones («!»): lo que una negación volvería a incluir
+    se queda fuera;
+  · compara sin distinguir mayúsculas (como Windows y macOS);
+  · «?» y «[…]» casan con un CARÁCTER; para git, con un byte. Solo se
+    nota en nombres que no son ASCII («?» casa aquí con «ñ», y para git
+    harían falta dos).
+
+Los corchetes siguen las reglas de git una a una (`_bracket`): «]» como
+primer carácter, «!» o «^» para negar, rangos, escapes, clases con
+nombre («[[:digit:]]»)… y un corchete sin cerrar hace que el patrón no
+case con NADA, que es lo que hace git. Ningún patrón, por raro que
+sea, lanza una excepción.
 
 Las rutas concretas se convierten en patrón con `anchor_pattern`, que
 escapa los comodines con «\\» igual que hace git: un archivo llamado
@@ -65,6 +78,13 @@ def trim_pattern(raw):
     return p[:i]
 
 
+def dangling_escape(text):
+    """¿Acaba en una «\\» que no escapa nada? Para git, un patrón así no
+    es válido y no casa con ningún archivo."""
+    barras = len(text) - len(text.rstrip("\\"))
+    return barras % 2 == 1
+
+
 def has_wildcards(text):
     """¿Quedan comodines SIN escapar? Un «\\*» es un asterisco de verdad."""
     i, n = 0, len(text)
@@ -78,12 +98,134 @@ def has_wildcards(text):
     return False
 
 
+# Una expresión regular que no casa con nada.
+NEVER = "(?!)"
+
+# Clases con nombre de POSIX, como las entiende git: solo ASCII. Se
+# compara sin distinguir mayúsculas, así que «upper» y «lower» son
+# cualquier letra.
+_POSIX_CLASSES = {
+    "alnum": "a-zA-Z0-9",
+    "alpha": "a-zA-Z",
+    "blank": " \\t",
+    "cntrl": "\\x00-\\x1f\\x7f",
+    "digit": "0-9",
+    "graph": "\\x21-\\x7e",
+    "lower": "a-zA-Z",
+    "print": "\\x20-\\x7e",
+    "punct": "\\x21-\\x2f\\x3a-\\x40\\x5b-\\x60\\x7b-\\x7e",
+    "space": " \\t\\n\\r\\f\\v",
+    "upper": "a-zA-Z",
+    "xdigit": "0-9a-fA-F",
+}
+
+
+def _bracket(seg, start):
+    """Traduce el «[…]» que empieza en `seg[start]`.
+
+    Devuelve (expresión regular, índice siguiente), o None si está mal
+    formado (sin cerrar, clase con nombre desconocido…): para git, un
+    patrón así no casa con nada.
+
+    Sigue paso a paso a `wildmatch.c`, el comparador de git:
+      · «!» o «^» justo después de «[» niegan el conjunto;
+      · el primer carácter del conjunto es siempre un miembro, aunque
+        sea «]» («[]a]» es «]» o «a»);
+      · «\\» escapa el carácter siguiente;
+      · «a-z» es un rango si hay algo delante y detrás; si no, el «-» es
+        un guion. Un rango al revés («z-a») no tiene ningún carácter;
+      · «[:nombre:]» es una clase de POSIX;
+      · nunca casa con «/».
+    """
+    n = len(seg)
+    i = start + 1
+    negado = i < n and seg[i] in "!^"
+    if negado:
+        i += 1
+    piezas = []
+    anterior = ""            # el miembro anterior, por si empieza un rango
+    primero = True
+    while True:
+        if i >= n:
+            return None                        # sin cerrar
+        c = seg[i]
+        if c == "]" and not primero:
+            break
+        primero = False
+        if c == "\\":
+            i += 1
+            if i >= n:
+                return None
+            anterior = seg[i]
+            piezas.append(re.escape(anterior))
+        elif c == "-" and anterior and i + 1 < n and seg[i + 1] != "]":
+            i += 1
+            final = seg[i]
+            if final == "\\":
+                i += 1
+                if i >= n:
+                    return None
+                final = seg[i]
+            if anterior <= final:
+                piezas.append(re.escape(anterior) + "-" + re.escape(final))
+            anterior = ""
+        elif c == "[" and i + 1 < n and seg[i + 1] == ":":
+            cierre = seg.find("]", i + 2)
+            if cierre < 0:
+                return None
+            if cierre - 1 < i + 2 or seg[cierre - 1] != ":":
+                # No acaba en «:]»: es un «[» más del conjunto.
+                anterior = "["
+                piezas.append(re.escape(anterior))
+            else:
+                clase = _POSIX_CLASSES.get(seg[i + 2:cierre - 1])
+                if clase is None:
+                    return None
+                piezas.append(clase)
+                anterior = ""
+                i = cierre
+        else:
+            anterior = c
+            piezas.append(re.escape(c))
+        i += 1
+    # Siempre hay algún miembro: el primer carácter lo es, sea cual sea.
+    cuerpo = "".join(piezas)
+    if negado:
+        # Cualquier carácter que no esté en el conjunto (ni sea «/»).
+        return "[^/" + cuerpo + "]", i + 1
+    return "(?!/)[" + cuerpo + "]", i + 1
+
+
+def split_segments(pattern):
+    """Parte un patrón por sus «/», sin contar las que están DENTRO de un
+    «[…]» bien formado: para git esas no separan carpetas (y un conjunto
+    nunca casa con una barra). Las escapadas («\\/») tampoco se cortan."""
+    tramos, inicio, i, n = [], 0, 0, len(pattern)
+    while i < n:
+        c = pattern[i]
+        if c == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if c == "[":
+            traducido = _bracket(pattern, i)
+            if traducido is not None:
+                i = traducido[1]
+                continue
+        elif c == "/":
+            tramos.append(pattern[inicio:i])
+            inicio = i + 1
+        i += 1
+    tramos.append(pattern[inicio:])
+    return tramos
+
+
 def segment_regex(seg):
     """Traduce UN tramo de patrón a expresión regular.
 
     Dentro de un tramo, «*» y «?» no cruzan la barra (eso es lo que hace
     git, y no lo que hace `fnmatch`, donde «*» se come las barras). Los
-    escapes se respetan: «\\*» es un asterisco literal.
+    escapes se respetan: «\\*» es un asterisco literal. Un corchete mal
+    formado deja el tramo (y con él el patrón) sin casar con nada.
     """
     out, i, n = [], 0, len(seg)
     while i < n:
@@ -97,16 +239,12 @@ def segment_regex(seg):
         elif c == "?":
             out.append("[^/]")
         elif c == "[":
-            cierre = seg.find("]", i + 2)
-            if cierre < 0:                     # corchete sin cerrar
-                out.append(re.escape(c))
-            else:
-                cuerpo = seg[i + 1:cierre]
-                if cuerpo.startswith("!"):     # git usa «!», re usa «^»
-                    cuerpo = "^" + cuerpo[1:]
-                out.append("[" + cuerpo + "]")
-                i = cierre + 1
-                continue
+            traducido = _bracket(seg, i)
+            if traducido is None:
+                return NEVER
+            fragmento, i = traducido
+            out.append(fragmento)
+            continue
         else:
             out.append(re.escape(c))
         i += 1
@@ -122,7 +260,7 @@ def pattern_regex(p):
     archivo se quedaría publicado y dentro del TXT aunque el usuario
     pidiera excluirlo.
     """
-    tramos = p.split("/")
+    tramos = split_segments(p)
     partes = []
     for i, seg in enumerate(tramos):
         ultimo = i == len(tramos) - 1
@@ -130,9 +268,7 @@ def pattern_regex(p):
             partes.append(".*" if ultimo else "(?:[^/]+/)*")
         else:
             partes.append(segment_regex(seg))
-            if not ultimo and not tramos[i + 1] == "**":
-                partes.append("/")
-            elif not ultimo:
+            if not ultimo:
                 partes.append("/")
     cuerpo = "".join(partes)
     # La ruta exacta o cualquier cosa por debajo (una carpeta excluida
@@ -186,17 +322,17 @@ class IgnoreMatcher:
                 anchored = False
             while p.startswith("**/") and "/" not in p[3:]:
                 p = p[3:]
-            if not p:
+            if dangling_escape(p):
                 continue
             comodines = has_wildcards(p)
             literal = unescape_pattern(p).lower()
             if anchored or "/" in p:
                 if comodines:
-                    paths.append(p.lower())
+                    paths.append(p)
                 else:
                     lit_paths.add(literal)
             elif comodines:
-                globs.append(p.lower())
+                globs.append(p)
             else:
                 lit_dirs.add(literal)
                 if not only_dir:
@@ -204,12 +340,16 @@ class IgnoreMatcher:
         self.lit_names = lit_names
         self.lit_dirs = lit_dirs
         self.lit_paths = lit_paths
+        # Los patrones se compilan tal como se escribieron y sin
+        # distinguir mayúsculas: pasarlos antes a minúsculas cambiaría
+        # los rangos («[A-z]» incluye «_»; «[a-z]», no).
         self.name_rx = re.compile(
-            "|".join(segment_regex(g) + "\\Z" for g in globs)
-        ) if globs else None
+            "|".join("(?:%s)\\Z" % segment_regex(g) for g in globs),
+            re.IGNORECASE) if globs else None
         # Un patrón con ruta cubre la ruta exacta y todo lo que cuelga.
         self.path_rx = re.compile(
-            "|".join(pattern_regex(p) for p in paths)) if paths else None
+            "|".join(pattern_regex(p) for p in paths),
+            re.IGNORECASE) if paths else None
         self.empty = not (lit_names or lit_dirs or lit_paths or globs
                           or paths)
 

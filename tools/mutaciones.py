@@ -3,6 +3,7 @@
 
     python tools/mutaciones.py                    # el lote de seguridad
     python tools/mutaciones.py otro-lote.json
+    python tools/mutaciones.py --trabajos 4       # cuatro a la vez
     python tools/mutaciones.py --comprobar        # solo mira que cada
                                                   # mutación siga aplicando
 
@@ -22,65 +23,50 @@ se informa como «no aplica»: el código cambió y la mutación hay que
 rehacerla). `tests` son los argumentos para `python -m unittest`
 (empezar por "-f" para parar en el primer fallo: mucho más rápido).
 
-El archivo mutado se restaura SIEMPRE: al terminar cada mutación, si el
-proceso recibe Ctrl-C o una señal de terminación, y al salir. Se borran
-las cachés de bytecode antes y después: con el mismo tamaño y la misma
-fecha, Python reutilizaría el .pyc de la versión mutada.
+Este lote está escrito a mano: cada mutación es una protección concreta
+que alguien pensó. `mutaciones_auto.py` hace lo contrario: rompe TODO lo
+que hay en las zonas delicadas, sin que nadie tenga que acordarse.
+
+Tu proyecto no se toca: cada trabajador rompe y prueba una COPIA en una
+carpeta temporal (ver `copias.py`). Por eso se pueden ejecutar varias a
+la vez, y un corte a mitad no deja nada roto.
 
 Sale con código 1 si alguna mutación sobrevive o no aplica.
 """
 
 import argparse
-import atexit
 import json
-import os
-import shutil
-import signal
-import subprocess
+import queue
 import sys
+import threading
 import time
 from pathlib import Path
+from typing import Dict, List, Optional, Sequence, Tuple
 
-RAIZ = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from consola import preparar_salida  # noqa: E402
+from copias import RAIZ, Copia, Veredicto, procesadores  # noqa: E402
+
 LOTE = Path(__file__).resolve().parent / "mutaciones_seguridad.json"
 PRUEBAS = ["discover", "-s", "tests", "-t", "."]
-
-# Archivo mutado → su contenido original, para devolverlo pase lo que pase.
-_PENDIENTE = {}
+Mutacion = Dict[str, object]
 
 
-def _restaurar(*_a):
-    for ruta, texto in list(_PENDIENTE.items()):
-        Path(ruta).write_bytes(texto)
-        _PENDIENTE.pop(ruta, None)
-
-
-def _purgar_cache():
-    for d in RAIZ.rglob("__pycache__"):
-        shutil.rmtree(d, ignore_errors=True)
-
-
-def _instalar_restauracion():
-    atexit.register(_restaurar)
-    for nombre in ("SIGTERM", "SIGINT", "SIGHUP"):
-        sen = getattr(signal, nombre, None)
-        if sen is not None:
-            signal.signal(sen, lambda *a: (_restaurar(), sys.exit(130)))
-
-
-def cargar(lote):
+def cargar(lote: str) -> List[Mutacion]:
+    """Las mutaciones de un lote."""
     datos = json.loads(Path(lote).read_text(encoding="utf-8"))
     if not isinstance(datos, list):
         raise SystemExit(f"{lote}: se esperaba una lista de mutaciones")
     return datos
 
 
-def estado(m):
+def estado(mutacion: Mutacion) -> str:
     """«ok» si la mutación se puede aplicar; si no, por qué."""
-    ruta = RAIZ / m["file"]
+    ruta = RAIZ / str(mutacion["file"])
     if not ruta.is_file():
         return "no existe el archivo"
-    veces = ruta.read_text(encoding="utf-8").count(m["old"])
+    veces = ruta.read_text(encoding="utf-8").count(str(mutacion["old"]))
     if veces == 0:
         return "no aplica (el código cambió)"
     if veces > 1:
@@ -88,67 +74,115 @@ def estado(m):
     return "ok"
 
 
-def ejecutar(m, timeout):
-    """True si las pruebas DETECTAN la mutación (fallan con ella)."""
-    ruta = RAIZ / m["file"]
-    original = ruta.read_bytes()
-    texto = original.decode("utf-8")
-    _PENDIENTE[str(ruta)] = original
+def ejecutar(copia: Copia, mutacion: Mutacion, segundos: float) -> Veredicto:
+    """Rompe el archivo en la copia, ejecuta las pruebas y lo restaura."""
+    relativo = str(mutacion["file"])
+    original = copia.leer(relativo).decode("utf-8")
+    roto = original.replace(str(mutacion["old"]), str(mutacion["new"]))
+    copia.mutar(relativo, roto.encode("utf-8"))
     try:
-        ruta.write_bytes(texto.replace(m["old"], m["new"]).encode("utf-8"))
-        _purgar_cache()
-        orden = [sys.executable, "-m", "unittest"] + (m.get("tests")
-                                                      or PRUEBAS)
-        entorno = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
-        try:
-            p = subprocess.run(orden, cwd=str(RAIZ), capture_output=True,
-                               timeout=timeout, env=entorno)
-        except subprocess.TimeoutExpired:
-            return True          # colgarse también es que algo se rompió
-        return p.returncode != 0
+        pruebas = mutacion.get("tests") or PRUEBAS
+        return copia.probar([str(p) for p in pruebas], segundos)
     finally:
-        ruta.write_bytes(original)
-        _PENDIENTE.pop(str(ruta), None)
-        _purgar_cache()
+        copia.restaurar()
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("lote", nargs="?", default=str(LOTE))
-    ap.add_argument("--comprobar", action="store_true",
-                    help="solo comprobar que cada mutación aplica")
-    ap.add_argument("--timeout", type=int, default=900,
-                    help="segundos máximos por mutación")
-    a = ap.parse_args(argv)
-    lote = cargar(a.lote)
-    _instalar_restauracion()
-    malas, vivas = [], []
-    t0 = time.time()
-    for i, m in enumerate(lote, 1):
-        cabeza = f"[{i}/{len(lote)}]"
-        motivo = estado(m)
-        if motivo != "ok":
-            print(f"{cabeza} ⚠ {motivo}: {m['desc']}", flush=True)
-            malas.append(m["desc"])
-            continue
-        if a.comprobar:
-            print(f"{cabeza} aplica: {m['desc']}", flush=True)
-            continue
-        if ejecutar(m, a.timeout):
-            print(f"{cabeza} ✔ detectada: {m['desc']}", flush=True)
+def _trabajar(pendientes: "queue.Queue[Tuple[int, Mutacion]]",
+              resultados: "queue.Queue[Tuple[int, bool]]",
+              segundos: float) -> None:
+    """Un trabajador: su copia, y mutaciones hasta que no queden."""
+    copia = Copia()
+    try:
+        while True:
+            try:
+                indice, mutacion = pendientes.get_nowait()
+            except queue.Empty:
+                return
+            veredicto = ejecutar(copia, mutacion, segundos)
+            resultados.put((indice, veredicto.detectada))
+    finally:
+        copia.cerrar()
+
+
+def probar_lote(lote: Sequence[Mutacion], trabajos: int, segundos: float
+                ) -> Tuple[List[str], List[str]]:
+    """Ejecuta el lote. Devuelve (las que sobreviven, las que no aplican)."""
+    malas: List[str] = []
+    vivas: List[str] = []
+    pendientes: "queue.Queue[Tuple[int, Mutacion]]" = queue.Queue()
+    for indice, mutacion in enumerate(lote, 1):
+        motivo = estado(mutacion)
+        if motivo == "ok":
+            pendientes.put((indice, mutacion))
         else:
-            print(f"{cabeza} ✖ SOBREVIVE: {m['desc']}", flush=True)
-            vivas.append(m["desc"])
-    if a.comprobar:
+            print(f"[{indice}/{len(lote)}] ⚠ {motivo}: {mutacion['desc']}",
+                  flush=True)
+            malas.append(str(mutacion["desc"]))
+    total = pendientes.qsize()
+    resultados: "queue.Queue[Tuple[int, bool]]" = queue.Queue()
+    hilos = [threading.Thread(target=_trabajar, daemon=True,
+                              args=(pendientes, resultados, segundos))
+             for _ in range(min(trabajos, max(1, total)))]
+    for hilo in hilos:
+        hilo.start()
+    for _ in range(total):
+        indice, detectada = resultados.get()
+        descripcion = str(lote[indice - 1]["desc"])
+        if detectada:
+            print(f"[{indice}/{len(lote)}] ✔ detectada: {descripcion}",
+                  flush=True)
+        else:
+            print(f"[{indice}/{len(lote)}] ✖ SOBREVIVE: {descripcion}",
+                  flush=True)
+            vivas.append(descripcion)
+    for hilo in hilos:
+        hilo.join()
+    return vivas, malas
+
+
+def comprobar(lote: Sequence[Mutacion]) -> List[str]:
+    """Solo mira que cada mutación siga aplicando. Devuelve las que no."""
+    malas: List[str] = []
+    for indice, mutacion in enumerate(lote, 1):
+        motivo = estado(mutacion)
+        if motivo == "ok":
+            print(f"[{indice}/{len(lote)}] aplica: {mutacion['desc']}",
+                  flush=True)
+        else:
+            print(f"[{indice}/{len(lote)}] ⚠ {motivo}: {mutacion['desc']}",
+                  flush=True)
+            malas.append(str(mutacion["desc"]))
+    return malas
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    preparar_salida()
+    analizador = argparse.ArgumentParser(
+        description=(__doc__ or "").splitlines()[0])
+    analizador.add_argument("lote", nargs="?", default=str(LOTE))
+    analizador.add_argument("--comprobar", action="store_true",
+                            help="solo comprobar que cada mutación aplica")
+    analizador.add_argument("--timeout", type=int, default=900,
+                            help="segundos máximos por mutación")
+    analizador.add_argument("--trabajos", type=int, default=0,
+                            help="mutaciones a la vez (por defecto, una "
+                                 "por procesador)")
+    opciones = analizador.parse_args(argv)
+    lote = cargar(opciones.lote)
+    if opciones.comprobar:
+        malas = comprobar(lote)
         print(f"\n{len(lote) - len(malas)}/{len(lote)} aplican")
         return 1 if malas else 0
+    inicio = time.time()
+    vivas, malas = probar_lote(lote, procesadores(opciones.trabajos),
+                               opciones.timeout)
     detectadas = len(lote) - len(malas) - len(vivas)
     print(f"\n{detectadas}/{len(lote)} detectadas en "
-          f"{(time.time() - t0) / 60:.1f} min")
-    for d in vivas:
-        print(f"  sobrevive: {d}")
-    for d in malas:
-        print(f"  no aplica: {d}")
+          f"{(time.time() - inicio) / 60:.1f} min")
+    for descripcion in vivas:
+        print(f"  sobrevive: {descripcion}")
+    for descripcion in malas:
+        print(f"  no aplica: {descripcion}")
     return 1 if (vivas or malas) else 0
 
 

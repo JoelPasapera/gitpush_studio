@@ -59,7 +59,7 @@ class Rotation(unittest.TestCase):
 
     def test_a_broken_disk_never_raises(self):
         bloqueo = self.tmp / "no-es-carpeta"
-        bloqueo.write_text("archivo")
+        bloqueo.write_text("archivo", encoding="utf-8")
         log = DiagnosticLog(bloqueo / "registro")
         log.write("hola")                           # no lanza
         log.write("otra vez")

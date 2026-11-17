@@ -14,14 +14,18 @@ comparador. Cualquier regla de git que no entendamos sale aquí.
 """
 
 import os
+import random
 import shutil
 import subprocess
 import tempfile
 import unittest
+import warnings
+from typing import List
 
 from tests.gitenv import HAVE_GIT
 
-from gitpush_studio.core.ignore import IgnoreMatcher, anchor_pattern
+from gitpush_studio.core.ignore import (IgnoreMatcher, anchor_pattern,
+                                        dangling_escape, segment_regex)
 
 ARCHIVOS = [
     ".env", "sub/.env", "a/b/.env", "main.py", "src/app.js",
@@ -37,6 +41,7 @@ ARCHIVOS = [
     "datos[2024]x.csv",         # ¿se mezclan comodines escapados y no?
     "a/build/dentro/hondo.o",   # ¿una carpeta excluida arrastra lo suyo?
     "bu/x.txt", "a/bu/y.txt",
+    "abd", "acd", "sub/abd",    # ¿una barra dentro de «[…]» separa carpetas?
 ]
 
 # Lo que un usuario escribe de verdad en el cuadro de ignorar.
@@ -55,6 +60,10 @@ PATRONES = [
     "a/*/dentro",
     # «/**/x» es «x a cualquier profundidad»: la «/» inicial no ancla.
     "/**/.env", "/**/build/", "/**/notas.log", "/**/secretos/clave.txt",
+    # Una «/» dentro de un conjunto no separa carpetas (y el conjunto
+    # nunca casa con ella), pero sí ancla el patrón a la raíz.
+    "a[b/c]d", "s[u/]b/notas.log", "doc[/]sub/nota.md", "a[!/]d",
+    "sub\\/notas.log",
 ]
 
 
@@ -160,6 +169,191 @@ class MatcherAgreesWithGit(unittest.TestCase):
                         matcher.ignored_path(rel.lower()),
                         f"git excluye «{rel}» con «{pat}» y el comparador "
                         "lo dejaría pasar")
+
+
+# Nombres cortos, de un solo tramo y en minúsculas (el comparador no
+# distingue mayúsculas a propósito): lo que un corchete puede tener
+# dentro, y lo que hay justo antes y después en la tabla ASCII.
+NOMBRES_CORTOS = [
+    "a", "b", "c", "d", "e", "z", "0", "1", "9", "ab", "ac", "bd", "a1",
+    "d1", "a.b", "x.txt", "]", "[", "-", "!", "^", ":", "_", "~", " ",
+    "a]", "]a", "a-", "a:", "[a", "[]", "a-c", "^a", "!a",
+]
+
+# Corchetes escritos a mano, uno por cada regla de `wildmatch.c`.
+CORCHETES = [
+    "[]a]", "[!]a]", "[^a]", "[!a]", "[]", "[!]", "[^]", "[]]", "[!]]",
+    "[a-c]", "[!a-c]", "[z-a]", "[a-]", "[-a]", "[a-c-e]", "[--0]",
+    "[]-a]", "[\\]]", "[\\\\]", "[a\\-z]", "[\\a-c]", "[a-\\c]",
+    "[[]", "[[a]", "[][]", "[a", "[", "a[", "*[", "[a\\", "[a-\\",
+    "[*]", "[?]", "[a.]", "a[.]b", "[a^]", "[^^]", "[!!]", "[!^]",
+    "[[:digit:]]", "[[:alpha:]]", "d[[:digit:]]", "[a[:digit:]]",
+    "[![:alnum:]]", "[[:punct:]]", "[[:space:]]", "[[:xdigit:]]",
+    "[[:alpha:]-z]", "[[:]", "[[:x]", "[[:nada:]]", "[[:digit:]",
+    "[a-c][!]]", "[!a-c]x.txt", "?[a-c]", "[a-c]*", "*[!t]",
+    "\\", "a\\", "*\\", "\\a", "\\[", "x.tx\\t",
+]
+PIEZAS = ["[", "]", "!", "^", "-", "\\", ":", "a", "b", "c", "z", "0", "9",
+          "*", "?", "[:digit:]", "[:alpha:]", "[:x:]", "d", "_", ".", "1"]
+
+
+def random_patterns(cuantos: int, semilla: int) -> List[str]:
+    """Patrones al azar hechos con lo que da problemas. La misma semilla
+    da siempre los mismos: un fallo se puede repetir."""
+    azar = random.Random(semilla)
+    patrones = []
+    while len(patrones) < cuantos:
+        patron = "".join(azar.choice(PIEZAS)
+                         for _ in range(azar.randint(1, 7)))
+        # «#» y «!» al principio no son patrones (comentario, negación).
+        if patron[0] not in "#!":
+            patrones.append(patron)
+    return patrones
+
+
+@unittest.skipUnless(HAVE_GIT, "git no disponible")
+class BracketsAgreeWithGit(unittest.TestCase):
+    """«[…]» tiene más reglas de las que parece, y una traducción a medias
+    falla de dos maneras: deja pasar al TXT un archivo que git excluye, o
+    revienta con un patrón raro. Aquí se compara con git patrón a patrón."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.tmp = tempfile.mkdtemp()
+        subprocess.run(["git", "init", "-q", cls.tmp], check=True,
+                       capture_output=True)
+        for nombre in NOMBRES_CORTOS:
+            try:
+                with open(os.path.join(cls.tmp, nombre), "w",
+                          encoding="utf-8") as handle:
+                    handle.write("x")
+            except OSError:
+                continue          # nombres que este sistema no admite
+        # Solo cuentan los que existen con ESE nombre: Windows convierte
+        # «a:» en otra cosa sin dar error, y quita los espacios del final.
+        existentes = set(os.listdir(cls.tmp))
+        cls.creados = [nombre for nombre in NOMBRES_CORTOS
+                       if nombre in existentes]
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def git_ignores(self, patron: str) -> List[str]:
+        with open(os.path.join(self.tmp, ".git", "info", "exclude"), "w",
+                  encoding="utf-8", newline="\n") as handle:
+            handle.write(patron + "\n")
+        salida = subprocess.run(
+            ["git", "ls-files", "-z", "--others", "--ignored",
+             "--exclude-standard"], cwd=self.tmp, capture_output=True,
+            check=True).stdout
+        return sorted(os.fsdecode(x) for x in salida.split(b"\0") if x)
+
+    def matcher_ignores(self, patron: str) -> List[str]:
+        matcher = IgnoreMatcher([patron])
+        return sorted(n for n in self.creados if matcher.ignored_path(n))
+
+    def test_each_rule_of_git_gives_the_same_answer(self):
+        for patron in CORCHETES:
+            with self.subTest(patron=patron):
+                self.assertEqual(self.matcher_ignores(patron),
+                                 self.git_ignores(patron))
+
+    def test_random_patterns_give_the_same_answer(self):
+        for patron in random_patterns(400, semilla=20261114):
+            with self.subTest(patron=patron):
+                self.assertEqual(self.matcher_ignores(patron),
+                                 self.git_ignores(patron))
+
+    def test_the_rules_are_really_exercised(self):
+        # Si git no excluyera nada con ninguno, coincidir no probaría nada.
+        con_algo = [p for p in CORCHETES if self.git_ignores(p)]
+        sin_nada = [p for p in CORCHETES if not self.git_ignores(p)]
+        self.assertGreater(len(con_algo), 25)
+        self.assertGreater(len(sin_nada), 15)
+
+
+class NoPatternBreaksTheMatcher(unittest.TestCase):
+    """Sin git: ningún texto escrito en el cuadro lanza una excepción ni
+    un aviso de `re` (antes, «[!]», «[z-a]» o «[\\]]» reventaban)."""
+
+    def test_garbage_never_raises_and_never_warns(self):
+        letras = PIEZAS + ["A", "Z", "/", "**", " ", "é", "ñ", "#", "("]
+        azar = random.Random(7)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            for _ in range(3000):
+                patron = "".join(azar.choice(letras)
+                                 for _ in range(azar.randint(1, 9)))
+                with self.subTest(patron=patron):
+                    matcher = IgnoreMatcher([patron])
+                    for rel in ("a", "a/b", "é", "x.txt", "a/[/]"):
+                        matcher.ignored_path(rel)
+
+    def test_a_broken_bracket_matches_nothing_at_all(self):
+        for patron in ("dato[s.txt", "a[", "[", "*[", "sub/[x", "a[b/c"):
+            with self.subTest(patron=patron):
+                matcher = IgnoreMatcher([patron])
+                for rel in ("dato[s.txt", "a[", "[", "sub/[x", "a[b/c",
+                            "datos.txt"):
+                    self.assertFalse(matcher.ignored_path(rel), rel)
+
+    def test_a_class_never_matches_the_slash(self):
+        for patron in ("a[!x]b", "a[^x]b", "a[/]b", "a[.-0]b", "a[[:punct:]]b"):
+            with self.subTest(patron=patron):
+                self.assertFalse(IgnoreMatcher([patron]).ignored_path("a/b"))
+                self.assertNotRegex("a/b", "^(?:%s)$" % segment_regex(patron))
+
+    def test_a_range_written_with_capitals_keeps_what_is_in_between(self):
+        # «[A-z]» incluye «_» y «^»: pasar el patrón a minúsculas («[a-z]»)
+        # los dejaría fuera, y git sí los excluye.
+        matcher = IgnoreMatcher(["x[A-z]y"])
+        for rel in ("x_y", "x^y", "xay", "xzy"):
+            self.assertTrue(matcher.ignored_path(rel), rel)
+        self.assertFalse(matcher.ignored_path("x1y"))
+
+    def test_the_translation_alone_refuses_what_git_refuses(self):
+        # Trozos que el comparador no llega a pedir (los descarta antes),
+        # pero que la traducción tiene que rechazar igual por sí sola.
+        from gitpush_studio.core.ignore import NEVER, split_segments
+        for trozo in ("[a\\", "[a-\\", "[[:digit:", "x[", "[!"):
+            with self.subTest(trozo=trozo):
+                self.assertEqual(segment_regex(trozo), NEVER)
+        self.assertEqual(split_segments("a[b/c]d/e"), ["a[b/c]d", "e"])
+        self.assertEqual(split_segments("a[b/c"), ["a[b", "c"])
+        self.assertEqual(split_segments("a\\/b/c"), ["a\\/b", "c"])
+        self.assertEqual(split_segments("/a//b/"), ["", "a", "", "b", ""])
+        self.assertEqual(split_segments(""), [""])
+        # La barra que va justo detrás de un escape o de un «[…]» sí
+        # separa carpetas: lo que se salta es solo el escape o el conjunto.
+        self.assertEqual(split_segments("\\x/y"), ["\\x", "y"])
+        self.assertEqual(split_segments("[ab]/c"), ["[ab]", "c"])
+        self.assertEqual(split_segments("[ab][cd]/e"), ["[ab][cd]", "e"])
+
+    def test_an_empty_list_of_patterns_ignores_nothing(self):
+        vacio = IgnoreMatcher([])
+        self.assertTrue(vacio.empty)
+        self.assertIs(vacio.ignored_path("a.txt"), False)
+        self.assertIs(vacio.ignored_path("dir/sub/a.txt"), False)
+        self.assertIs(vacio.ignored("dir", "dir", True), False)
+
+    def test_a_folder_only_rule_does_not_take_a_file_of_that_name(self):
+        """«build/» habla de carpetas. En una lista plana de rutas, lo
+        último de cada ruta es un archivo: se llama igual, pero no casa."""
+        matcher = IgnoreMatcher(["build/"])
+        self.assertIs(matcher.ignored_path("build/salida.o"), True)
+        self.assertIs(matcher.ignored_path("src/build/salida.o"), True)
+        self.assertIs(matcher.ignored_path("build"), False)
+        self.assertIs(matcher.ignored_path("src/build"), False)
+
+    def test_a_lone_backslash_at_the_end_is_not_a_pattern(self):
+        self.assertTrue(dangling_escape("a\\"))
+        self.assertTrue(dangling_escape("a\\\\\\"))
+        self.assertFalse(dangling_escape("a\\\\"))
+        self.assertFalse(dangling_escape("a"))
+        self.assertFalse(dangling_escape(""))
+        self.assertTrue(IgnoreMatcher(["a\\", "/"]).empty)
+        self.assertFalse(IgnoreMatcher(["a\\\\"]).empty)
 
 
 @unittest.skipUnless(HAVE_GIT, "git no disponible")

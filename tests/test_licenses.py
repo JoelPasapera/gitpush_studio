@@ -32,13 +32,13 @@ def write(folder, rel, content="x\n"):
 
 def remote_files(bare, branch="main"):
     p = subprocess.run(["git", "ls-tree", "-r", "--name-only", branch],
-                       cwd=bare, capture_output=True, text=True)
+                       cwd=bare, capture_output=True, text=True, encoding="utf-8")
     return sorted(x for x in p.stdout.splitlines() if x)
 
 
 def remote_file(bare, rel, branch="main"):
     return subprocess.run(["git", "show", f"{branch}:{rel}"], cwd=bare,
-                          capture_output=True, text=True).stdout
+                          capture_output=True, text=True, encoding="utf-8").stdout
 
 
 class CatalogTests(unittest.TestCase):

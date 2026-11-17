@@ -8,10 +8,12 @@ intenciones (rutas absolutas, «..», enlaces fuera del destino).
 """
 
 import io
+import os
 import shutil
 import tarfile
 import tempfile
 import unittest
+from datetime import datetime
 from unittest import mock
 import urllib.error
 from pathlib import Path
@@ -420,6 +422,251 @@ class NothingYouPutThereIsEverDeleted(unittest.TestCase):
         self.assertEqual(len(anteriores), 1)
         self.assertIn(anteriores[0].name, mensaje)
         self.assertEqual((anteriores[0] / "a.txt").read_text("utf-8"), "A\n")
+
+
+class EdgesOfDownloadingAndUpdating(unittest.TestCase):
+    """Lo que casi nunca pasa al descargar, extraer o poner al día una
+    instantánea. En todos los casos: nada fuera del destino, nada a
+    medias, y lo que ya había sigue entero."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.datos = hacer_tar(self.tmp / "o.tar.gz",
+                               [("a.txt", "A\n"),
+                                ("dir/b.txt", "B\n")]).read_bytes()
+        self.destino = self.tmp / "proj"
+
+    def abrir(self, url: str, headers: dict, timeout: float) -> RespuestaFalsa:
+        return RespuestaFalsa(self.datos)
+
+    def leftovers(self) -> list:
+        return sorted(p.name for p in self.tmp.iterdir()
+                      if ".descargando-" in p.name)
+
+    def download_first(self, sha: str = "SHA1") -> None:
+        estado, _, error = snapshot.fetch_snapshot(
+            "ana", "proj", self.destino, branch="main", opener=self.abrir,
+            sha=sha)
+        self.assertEqual(estado, "ok", error)
+
+    # ---- descargar ---------------------------------------------------------
+    def test_the_default_door_is_looked_up_when_downloading(self):
+        # Quien sustituya `_open` después de importar tiene que surtir
+        # efecto, y el avance se cuenta en bytes acumulados.
+        pedidas, avance = [], []
+
+        def abrir(url: str, headers: dict, timeout: float) -> RespuestaFalsa:
+            pedidas.append((url, headers, timeout))
+            return RespuestaFalsa(b"x" * (snapshot.CHUNK + 10))
+        salida = self.tmp / "bajado.bin"
+        with mock.patch.object(snapshot, "_open", abrir):
+            total = snapshot.download("https://ejemplo/x", {"A": "b"}, salida,
+                                      timeout=7, on_bytes=avance.append)
+        self.assertEqual(total, snapshot.CHUNK + 10)
+        self.assertEqual(salida.stat().st_size, snapshot.CHUNK + 10)
+        self.assertEqual(pedidas, [("https://ejemplo/x", {"A": "b"}, 7)])
+        self.assertEqual(avance, [snapshot.CHUNK, snapshot.CHUNK + 10])
+
+    def test_the_real_door_never_forwards_anything_but_what_it_got(self):
+        with mock.patch.object(snapshot, "open_url",
+                               return_value="respuesta") as abrir:
+            self.assertEqual(snapshot._open("https://ejemplo/x", {"A": "b"},
+                                            9), "respuesta")
+        abrir.assert_called_once_with("https://ejemplo/x", {"A": "b"},
+                                      timeout=9)
+
+    def test_zero_or_negative_retries_still_try_once(self):
+        for reintentos in (0, -1):
+            with self.subTest(reintentos=reintentos):
+                llamadas = []
+
+                def abrir(url: str, headers: dict, timeout: float):
+                    llamadas.append(url)
+                    raise urllib.error.HTTPError(url, 500, "x", {}, None)
+                estado, _, error = snapshot.fetch_snapshot(
+                    "ana", "proj", self.destino, opener=abrir,
+                    retries=reintentos, sleep=lambda s: None)
+                self.assertEqual(estado, "fail")
+                self.assertEqual(error, "GitHub respondió 500.")
+                self.assertEqual(len(llamadas), 1)
+                self.assertFalse(self.destino.exists())
+
+    def test_an_answer_that_cannot_be_closed_is_still_an_answer(self):
+        class NoCierra(urllib.error.HTTPError):
+            def close(self) -> None:
+                raise RuntimeError("no se deja cerrar")
+
+        def abrir(url: str, headers: dict, timeout: float):
+            raise NoCierra(url, 404, "x", {}, None)
+        estado, _, error = snapshot.fetch_snapshot(
+            "ana", "proj", self.destino, branch="main", opener=abrir)
+        self.assertEqual(estado, "fail")
+        self.assertIn("No encontré el repositorio", error)
+
+    def test_a_download_file_that_cannot_be_removed_changes_nothing(self):
+        real = os.unlink
+
+        def unlink(ruta: str, *a: object, **kw: object) -> None:
+            if os.path.basename(os.fspath(ruta)).startswith("snapshot-"):
+                raise PermissionError(13, "Acceso denegado")
+            real(ruta, *a, **kw)
+        with mock.patch.object(os, "unlink", unlink):
+            self.download_first()
+        self.assertEqual((self.destino / "a.txt").read_text("utf-8"), "A\n")
+
+    def test_without_a_marker_the_download_is_still_good(self):
+        with mock.patch.object(snapshot, "write_bytes",
+                               side_effect=OSError(28, "sin espacio")):
+            self.download_first()
+        self.assertEqual((self.destino / "dir" / "b.txt").read_text("utf-8"),
+                         "B\n")
+        self.assertEqual(snapshot.read_marker(self.destino), {})
+        # Y sin marca no se «actualiza» a ciegas.
+        estado, _, mensaje = snapshot.update_snapshot(
+            "ana", "proj", self.destino, sha_remoto="SHA2",
+            opener=self.abrir)
+        self.assertEqual(estado, "skip")
+        self.assertIn("falta la marca", mensaje)
+
+    # ---- extraer -----------------------------------------------------------
+    def test_a_drive_letter_hidden_under_the_top_folder_is_refused(self):
+        for nombre in (f"{PREFIJO}/C:fuera.txt", f"{PREFIJO}/sub/d:otro",
+                       "C:/Windows/x", "c:\\Windows\\x"):
+            self.assertEqual(snapshot.safe_name(nombre), "", nombre)
+        self.assertEqual(snapshot.safe_name(f"{PREFIJO}/a:"), "")
+        # Un nombre de una letra, o dos puntos más adelante, es un nombre.
+        self.assertEqual(snapshot.safe_name(f"{PREFIJO}/c"), "c")
+        if os.name != "nt":
+            self.assertEqual(snapshot.safe_name(f"{PREFIJO}/hora 10:30.txt"),
+                             "hora 10:30.txt")
+
+    def test_on_windows_device_names_and_streams_are_refused(self):
+        # Solo cadenas: se puede comprobar en cualquier sistema.
+        with mock.patch.object(os, "name", "nt"):
+            for nombre in ("aux.txt", "NUL", "con", "COM1.log", "lpt9",
+                           "sub/prn.tar.gz", "a.txt:oculto", "acaba. ",
+                           "acaba.", "sub /x.txt"):
+                with self.subTest(nombre=nombre):
+                    self.assertEqual(
+                        snapshot.safe_name(f"{PREFIJO}/{nombre}"), "")
+            for nombre in ("auxiliar.txt", "console.log", "com10.txt",
+                           "sub/normal.txt", ".gitignore"):
+                with self.subTest(nombre=nombre):
+                    self.assertEqual(
+                        snapshot.safe_name(f"{PREFIJO}/{nombre}"), nombre)
+        if os.name != "nt":
+            self.assertEqual(snapshot.safe_name(f"{PREFIJO}/aux.txt"),
+                             "aux.txt")
+
+    def test_if_the_name_check_ever_failed_the_place_check_still_holds(self):
+        victima = self.tmp / "VICTIMA.txt"
+        victima.write_text("intacto\n", encoding="utf-8")
+        tar = hacer_tar(self.tmp / "t.tar.gz", [("a.txt", "PISADO\n")])
+        with mock.patch.object(snapshot, "safe_name",
+                               return_value="../VICTIMA.txt"):
+            archivos, omitidos = snapshot.extract(tar, self.destino)
+        self.assertEqual((archivos, omitidos), (0, 1))
+        self.assertEqual(victima.read_text("utf-8"), "intacto\n")
+
+    def test_a_member_without_content_is_skipped(self):
+        tar = hacer_tar(self.tmp / "t.tar.gz", [("a.txt", "A\n")])
+        with mock.patch.object(tarfile.TarFile, "extractfile",
+                               return_value=None):
+            archivos, omitidos = snapshot.extract(tar, self.destino)
+        self.assertEqual((archivos, omitidos), (0, 1))
+        self.assertFalse((self.destino / "a.txt").exists())
+
+    def test_if_it_cannot_be_put_in_place_nothing_is_left_halfway(self):
+        with mock.patch.object(snapshot, "_rename",
+                               side_effect=OSError(5, "Error de E/S")):
+            estado, _, error = snapshot.fetch_snapshot(
+                "ana", "proj", self.destino, branch="main",
+                opener=self.abrir, retries=0)
+        self.assertEqual(estado, "fail")
+        self.assertIn("Error de E/S", error)
+        self.assertFalse(self.destino.exists())
+        self.assertEqual(self.leftovers(), [])
+
+    def test_a_place_taken_at_the_very_last_moment_is_respected(self):
+        def ocupar(origen: str, destino: str) -> None:
+            Path(destino).mkdir()
+            (Path(destino) / "mio.txt").write_text("MÍO\n", encoding="utf-8")
+            raise OSError(39, "Directorio no vacío")
+        with mock.patch.object(snapshot, "_rename", ocupar):
+            estado, _, error = snapshot.fetch_snapshot(
+                "ana", "proj", self.destino, branch="main",
+                opener=self.abrir, retries=0)
+        self.assertEqual(estado, "fail")
+        self.assertIn("dejó de estar vacía", error)
+        self.assertEqual(sorted(p.name for p in self.destino.iterdir()),
+                         ["mio.txt"])
+        self.assertEqual(self.leftovers(), [])
+
+    # ---- poner al día ------------------------------------------------------
+    def test_what_was_never_downloaded_is_not_updated(self):
+        for preparar in (lambda: None, self.destino.mkdir):
+            preparar()
+            self.assertEqual(snapshot.update_snapshot(
+                "ana", "proj", self.destino, sha_remoto="SHA2",
+                opener=self.abrir), ("skip", 0.0, "no estaba descargada"))
+        self.assertEqual(list(self.destino.iterdir()), [])
+
+    def test_the_same_version_downloads_nothing(self):
+        self.download_first("SHA1")
+
+        def abrir(url: str, headers: dict, timeout: float):
+            raise AssertionError("no hacía falta descargar")
+        estado, _, mensaje = snapshot.update_snapshot(
+            "ana", "proj", self.destino, sha_remoto="SHA1", opener=abrir)
+        self.assertEqual((estado, mensaje), ("uptodate", "ya estaba al día"))
+
+    def test_an_older_copy_with_the_same_name_is_never_overwritten(self):
+        self.download_first("SHA1")
+        (self.destino / "notas-mias.txt").write_text("N\n", encoding="utf-8")
+        ahora = datetime(2026, 11, 14, 10, 30, 0)
+        sello = "proj.anterior-20261114-103000"
+        for nombre in (sello, sello + "-2"):
+            (self.tmp / nombre).mkdir()
+            (self.tmp / nombre / "viejo.txt").write_text(nombre,
+                                                         encoding="utf-8")
+
+        class Reloj(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return ahora
+        with mock.patch.object(snapshot, "datetime", Reloj):
+            estado, _, mensaje = snapshot.update_snapshot(
+                "ana", "proj", self.destino, branch="main",
+                sha_remoto="SHA2", opener=self.abrir)
+        self.assertEqual(estado, "ok", mensaje)
+        self.assertIn(f"«{sello}-3»", mensaje)
+        self.assertEqual((self.tmp / (sello + "-3") / "notas-mias.txt")
+                         .read_text("utf-8"), "N\n")
+        for nombre in (sello, sello + "-2"):
+            self.assertEqual((self.tmp / nombre / "viejo.txt")
+                             .read_text("utf-8"), nombre)
+        self.assertEqual(snapshot.read_marker(self.destino).get("sha"),
+                         "SHA2")
+
+    def test_if_the_old_one_cannot_be_moved_aside_nothing_changes(self):
+        self.download_first("SHA1")
+        (self.destino / "notas-mias.txt").write_text("N\n", encoding="utf-8")
+        antes = sorted(p.name for p in self.destino.rglob("*"))
+
+        def abrir(url: str, headers: dict, timeout: float):
+            raise AssertionError("no debía llegar a descargar")
+        with mock.patch.object(snapshot, "_rename",
+                               side_effect=PermissionError(13, "en uso")):
+            estado, _, mensaje = snapshot.update_snapshot(
+                "ana", "proj", self.destino, branch="main",
+                sha_remoto="SHA2", opener=abrir)
+        self.assertEqual(estado, "fail")
+        self.assertIn("no pude apartar la anterior", mensaje)
+        self.assertEqual(sorted(p.name for p in self.destino.rglob("*")),
+                         antes)
+        self.assertEqual(snapshot.read_marker(self.destino).get("sha"),
+                         "SHA1")
 
 
 class RenameRetries(unittest.TestCase):

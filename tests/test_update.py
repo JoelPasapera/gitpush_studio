@@ -141,7 +141,7 @@ class UpdateCloneTests(unittest.TestCase):
         self.assertEqual((self.copia / "a.txt").read_text("utf-8"), "v1\n")
 
     def test_an_ignored_file_the_new_version_brings_is_never_overwritten(self):
-        (self.copia / ".git" / "info" / "exclude").write_text("config.env\n")
+        (self.copia / ".git" / "info" / "exclude").write_text("config.env\n", encoding="utf-8")
         escribir(self.copia, "config.env", "MIS-CLAVES\n")
         self.publicar("DE-GITHUB\n", nombre="config.env")
         estado, _, mensaje = update_clone(self.git, self.copia, "main")
@@ -152,7 +152,7 @@ class UpdateCloneTests(unittest.TestCase):
 
     def test_a_half_finished_merge_is_left_alone(self):
         (self.copia / ".git" / "MERGE_HEAD").write_text(
-            self.git.sha(self.copia) + "\n")
+            self.git.sha(self.copia) + "\n", encoding="utf-8")
         self.publicar("v2\n")
         estado, _, _ = update_clone(self.git, self.copia, "main")
         self.assertEqual(estado, "skip")

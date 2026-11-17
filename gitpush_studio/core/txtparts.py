@@ -75,11 +75,12 @@ def is_part_file(path: Path) -> bool:
 
 
 def _folder_is_ours(folder: Path) -> bool:
-    """¿No existe, o es una carpeta normal con solo partes nuestras?"""
-    if not os.path.lexists(str(folder)):
-        return True
+    """¿No existe, o es una carpeta normal con solo partes nuestras?
+    (Si no se puede mirar, no: «no lo sé» nunca cuenta como «es mía».)"""
     try:
         info = os.lstat(str(folder))
+    except FileNotFoundError:
+        return True
     except OSError:
         return False
     if not stat.S_ISDIR(info.st_mode):

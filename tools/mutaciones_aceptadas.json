@@ -1,0 +1,652 @@
+[
+ {
+  "archivo": "gitpush_studio/core/atomic.py",
+  "funcion": "clean_stale",
+  "operador": "constante",
+  "original": "False",
+  "cambiado": "True",
+  "motivo": "La fecha solo se mira en lo que ya se sabe que es un archivo normal (la comprobación de justo antes descarta los enlaces), y en un archivo normal seguir o no los enlaces da el mismo dato.",
+  "ocurrencia": 1
+ },
+ {
+  "archivo": "gitpush_studio/core/atomic.py",
+  "funcion": "create_exclusive",
+  "operador": "sin la orden",
+  "original": "raise",
+  "cambiado": "pass",
+  "motivo": "Sin relanzar el «ya existe» de os.link, se pasa a crear el archivo con «x», que lanza exactamente el mismo error: nunca se pisa nada."
+ },
+ {
+  "archivo": "gitpush_studio/core/integrate.py",
+  "funcion": "_merge_attrs",
+  "operador": "sin la orden",
+  "original": "return {}",
+  "cambiado": "pass",
+  "motivo": "Sin rutas, o con git fallando, lo que sigue no encuentra ningún atributo en una salida vacía y devuelve el mismo diccionario vacío."
+ },
+ {
+  "archivo": "gitpush_studio/core/integrate.py",
+  "funcion": "_merge_attrs",
+  "operador": "sin la orden",
+  "original": "return {}",
+  "cambiado": "pass",
+  "motivo": "Sin rutas, o con git fallando, lo que sigue no encuentra ningún atributo en una salida vacía y devuelve el mismo diccionario vacío.",
+  "ocurrencia": 1
+ },
+ {
+  "archivo": "gitpush_studio/core/integrate.py",
+  "funcion": "merge_tree",
+  "operador": "sin la orden",
+  "original": "return None",
+  "cambiado": "pass",
+  "motivo": "Un git que falla no escribe el árbol en la salida, y la comprobación siguiente («sin árbol no hay resultado») devuelve lo mismo."
+ },
+ {
+  "archivo": "gitpush_studio/core/integrate.py",
+  "funcion": "merge_tree",
+  "operador": "sin la orden",
+  "original": "return arbol, []",
+  "cambiado": "pass",
+  "motivo": "Sin choques, la lista que se recorre después está vacía y se devuelve exactamente lo mismo."
+ },
+ {
+  "archivo": "gitpush_studio/core/integrate.py",
+  "funcion": "merge_in_worktree",
+  "operador": "constante",
+  "original": "True",
+  "cambiado": "False",
+  "motivo": "«ignore_errors» al borrar la carpeta temporal: solo cambia algo si ese borrado falla, y entonces lo único que queda es un temporal fuera de tu carpeta.",
+  "ocurrencia": 1
+ },
+ {
+  "archivo": "gitpush_studio/core/integrate.py",
+  "funcion": "merge_in_worktree",
+  "operador": "constante",
+  "original": "True",
+  "cambiado": "False",
+  "motivo": "«ignore_errors» al borrar la carpeta temporal de hooks vacía: solo cambia algo si ese borrado falla.",
+  "ocurrencia": 2
+ },
+ {
+  "archivo": "gitpush_studio/core/integrate.py",
+  "funcion": "_combine_text",
+  "operador": "constante",
+  "original": "True",
+  "cambiado": "False",
+  "motivo": "«ignore_errors» al borrar la carpeta temporal de la mezcla: solo cambia algo si ese borrado falla.",
+  "ocurrencia": 4
+ },
+ {
+  "archivo": "gitpush_studio/core/integrate.py",
+  "funcion": "_classify",
+  "operador": "sin la orden",
+  "original": "return",
+  "cambiado": "pass",
+  "motivo": "Sin cambios que traer, todo lo que sigue recorre una lista vacía: solo ahorra preguntas a git. Lo único que podría rellenarse («en riesgo») no se usa cuando no llega nada."
+ },
+ {
+  "archivo": "gitpush_studio/core/integrate.py",
+  "funcion": "_empty_dir",
+  "operador": "sin la orden",
+  "original": "return False",
+  "cambiado": "pass",
+  "motivo": "Sin el «return False» la función devuelve None, que para quien pregunta («¿está vacía?») es el mismo «no»."
+ },
+ {
+  "archivo": "gitpush_studio/core/integrate.py",
+  "funcion": "_checkout",
+  "operador": "sin la orden",
+  "original": "return",
+  "cambiado": "pass",
+  "motivo": "Con la lista vacía se le pide a git que saque cero archivos: no escribe nada."
+ },
+ {
+  "archivo": "gitpush_studio/core/history.py",
+  "funcion": "list_versions",
+  "operador": "sin la orden",
+  "original": "continue",
+  "cambiado": "pass",
+  "motivo": "Un trozo vacío no tiene los cinco campos de una versión, así que la comprobación siguiente lo descarta igual."
+ },
+ {
+  "archivo": "gitpush_studio/core/exclude.py",
+  "funcion": "split_block",
+  "operador": "sin la orden",
+  "original": "continue",
+  "cambiado": "pass",
+  "motivo": "Las cabeceras del bloque empiezan por «#»: sin el «continue», la comprobación siguiente («los comentarios no son patrones») las descarta igual."
+ },
+ {
+  "archivo": "gitpush_studio/core/exclude.py",
+  "funcion": "split_block",
+  "operador": "sin la orden",
+  "original": "continue",
+  "cambiado": "pass",
+  "motivo": "Las cabeceras del bloque empiezan por «#»: sin el «continue», la comprobación siguiente («los comentarios no son patrones») las descarta igual.",
+  "ocurrencia": 1
+ },
+ {
+  "archivo": "gitpush_studio/core/apply_txt.py",
+  "funcion": "resolve_target",
+  "operador": "constante",
+  "original": "False",
+  "cambiado": "True",
+  "motivo": "Es el «¿existe?» de una ruta RECHAZADA (la que vuelve sin destino y con un motivo). Quien llama mira primero el motivo y, si lo hay, no usa nada más."
+ },
+ {
+  "archivo": "gitpush_studio/core/apply_txt.py",
+  "funcion": "resolve_target",
+  "operador": "constante",
+  "original": "False",
+  "cambiado": "True",
+  "motivo": "Es el «¿existe?» de una ruta RECHAZADA (la que vuelve sin destino y con un motivo). Quien llama mira primero el motivo y, si lo hay, no usa nada más.",
+  "ocurrencia": 1
+ },
+ {
+  "archivo": "gitpush_studio/core/apply_txt.py",
+  "funcion": "resolve_target",
+  "operador": "constante",
+  "original": "False",
+  "cambiado": "True",
+  "motivo": "Es el «¿existe?» de una ruta RECHAZADA (la que vuelve sin destino y con un motivo). Quien llama mira primero el motivo y, si lo hay, no usa nada más.",
+  "ocurrencia": 2
+ },
+ {
+  "archivo": "gitpush_studio/core/apply_txt.py",
+  "funcion": "resolve_target",
+  "operador": "constante",
+  "original": "False",
+  "cambiado": "True",
+  "motivo": "Es el «¿existe?» de una ruta RECHAZADA (la que vuelve sin destino y con un motivo). Quien llama mira primero el motivo y, si lo hay, no usa nada más.",
+  "ocurrencia": 5
+ },
+ {
+  "archivo": "gitpush_studio/core/apply_txt.py",
+  "funcion": "resolve_target",
+  "operador": "constante",
+  "original": "False",
+  "cambiado": "True",
+  "motivo": "Es el «¿existe?» de una ruta RECHAZADA (la que vuelve sin destino y con un motivo). Quien llama mira primero el motivo y, si lo hay, no usa nada más.",
+  "ocurrencia": 6
+ },
+ {
+  "archivo": "gitpush_studio/core/apply_txt.py",
+  "funcion": "resolve_target",
+  "operador": "constante",
+  "original": "False",
+  "cambiado": "True",
+  "motivo": "Es el «¿existe?» de una ruta RECHAZADA (la que vuelve sin destino y con un motivo). Quien llama mira primero el motivo y, si lo hay, no usa nada más.",
+  "ocurrencia": 7
+ },
+ {
+  "archivo": "gitpush_studio/core/apply_txt.py",
+  "funcion": "resolve_target",
+  "operador": "constante",
+  "original": "True",
+  "cambiado": "False",
+  "motivo": "Es el «¿existe?» de una ruta RECHAZADA (la que vuelve sin destino y con un motivo). Quien llama mira primero el motivo y, si lo hay, no usa nada más."
+ },
+ {
+  "archivo": "gitpush_studio/core/apply_txt.py",
+  "funcion": "resolve_target",
+  "operador": "constante",
+  "original": "True",
+  "cambiado": "False",
+  "motivo": "Es el «¿existe?» de una ruta RECHAZADA (la que vuelve sin destino y con un motivo). Quien llama mira primero el motivo y, si lo hay, no usa nada más.",
+  "ocurrencia": 1
+ },
+ {
+  "archivo": "gitpush_studio/core/apply_txt.py",
+  "funcion": "resolve_target",
+  "operador": "constante",
+  "original": "True",
+  "cambiado": "False",
+  "motivo": "Es el «¿existe?» de una ruta RECHAZADA (la que vuelve sin destino y con un motivo). Quien llama mira primero el motivo y, si lo hay, no usa nada más.",
+  "ocurrencia": 2
+ },
+ {
+  "archivo": "gitpush_studio/core/apply_txt.py",
+  "funcion": "_exact_name_present",
+  "operador": "constante",
+  "original": "False",
+  "cambiado": "True",
+  "motivo": "Cuando ya existe un nombre que solo cambia en mayúsculas, la ruta se rechaza por ese nombre: el otro dato (si existe con el nombre exacto) no se mira.",
+  "ocurrencia": 1
+ },
+ {
+  "archivo": "gitpush_studio/core/apply_txt.py",
+  "funcion": "split_safe_path",
+  "operador": "sin la orden",
+  "original": "return [], \"la ruta está vacía\"",
+  "cambiado": "pass",
+  "motivo": "Una ruta vacía no deja ninguna parte, y la comprobación del final devuelve exactamente lo mismo."
+ },
+ {
+  "archivo": "gitpush_studio/core/apply_txt.py",
+  "funcion": "suspicion",
+  "operador": "y ↔ o",
+  "original": "last.tag in (diff.DELETE, diff.REPLACE) and last.a_end == old_count",
+  "cambiado": "(last.tag in (diff.DELETE, diff.REPLACE)) or (last.a_end == old_count)",
+  "motivo": "El último tramo de una comparación siempre acaba al final del archivo, y en un tramo igual o añadido no «desaparece» ninguna línea: la cuenta de después da cero y no hay aviso."
+ },
+ {
+  "archivo": "gitpush_studio/core/apply_txt.py",
+  "funcion": "_current_signature",
+  "operador": "sin la orden",
+  "original": "return None",
+  "cambiado": "pass",
+  "motivo": "Sin el «return None» la función acaba sin devolver nada, que es el mismo None."
+ },
+ {
+  "archivo": "gitpush_studio/core/apply_txt.py",
+  "funcion": "_copy_backup",
+  "operador": "sin la orden",
+  "original": "destination.mkdir(parents=True)",
+  "cambiado": "pass",
+  "motivo": "La carpeta de la copia la crea igualmente la primera copia (se llama con al menos un archivo, y antes de copiarlo se crean sus carpetas)."
+ },
+ {
+  "archivo": "gitpush_studio/core/apply_txt.py",
+  "funcion": "apply_plan",
+  "operador": "sin la orden",
+  "original": "return result",
+  "cambiado": "pass",
+  "motivo": "Sin nada elegido, lo que sigue recorre listas vacías y devuelve el mismo resultado vacío."
+ },
+ {
+  "archivo": "gitpush_studio/core/lfs.py",
+  "funcion": "lfs_tracked",
+  "operador": "y ↔ o",
+  "original": "not paths or not os.path.isdir(os.path.join(folder, \".git\"))",
+  "cambiado": "(not paths) and (not os.path.isdir(os.path.join(folder, \".git\")))",
+  "motivo": "Sin rutas, o fuera de un repositorio, la pregunta a git que viene después no devuelve ninguna ruta (o falla, que también es «ninguna»): el mismo conjunto vacío."
+ },
+ {
+  "archivo": "gitpush_studio/core/lfs.py",
+  "funcion": "lfs_tracked",
+  "operador": "sin la orden",
+  "original": "return set()",
+  "cambiado": "pass",
+  "motivo": "Sin rutas, fuera de un repositorio o con git fallando, lo que sigue recorre una salida vacía y devuelve el mismo conjunto vacío."
+ },
+ {
+  "archivo": "gitpush_studio/core/lfs.py",
+  "funcion": "lfs_tracked",
+  "operador": "sin la orden",
+  "original": "return set()",
+  "cambiado": "pass",
+  "motivo": "Sin rutas, fuera de un repositorio o con git fallando, lo que sigue recorre una salida vacía y devuelve el mismo conjunto vacío.",
+  "ocurrencia": 1
+ },
+ {
+  "archivo": "gitpush_studio/core/lfs.py",
+  "funcion": "drop_lfs_size_findings",
+  "operador": "sin la orden",
+  "original": "return findings",
+  "cambiado": "pass",
+  "motivo": "Sin avisos de tamaño no hay nada que preguntar ni que quitar: sale una lista igual."
+ },
+ {
+  "archivo": "gitpush_studio/core/licenses.py",
+  "funcion": "existing_license",
+  "operador": "sin la orden",
+  "original": "continue",
+  "cambiado": "pass",
+  "motivo": "Es la última orden del cuerpo del bucle: sin ella se pasa igualmente a la entrada siguiente."
+ },
+ {
+  "archivo": "gitpush_studio/core/licenses.py",
+  "funcion": "_bundled_text",
+  "operador": "sin la orden",
+  "original": "return \"\"",
+  "cambiado": "pass",
+  "motivo": "Sin el «return \"\"» devuelve None, y quien llama solo mira si hay texto («texto incluido o guardado»)."
+ },
+ {
+  "archivo": "gitpush_studio/core/licenses.py",
+  "funcion": "_cached_text",
+  "operador": "sin la orden",
+  "original": "return \"\"",
+  "cambiado": "pass",
+  "motivo": "Sin el «return \"\"» devuelve None, y quien llama solo mira si hay texto."
+ },
+ {
+  "archivo": "gitpush_studio/core/licenses.py",
+  "funcion": "normalize_key",
+  "operador": "sin la orden",
+  "original": "return v",
+  "cambiado": "pass",
+  "motivo": "Una clave del catálogo no coincide con ningún nombre visible, no cambia al quitarle espacios y se devuelve igual al final."
+ },
+ {
+  "archivo": "gitpush_studio/core/ignore.py",
+  "funcion": "_bracket",
+  "operador": "sin la orden",
+  "original": "return None",
+  "cambiado": "pass",
+  "motivo": "Si no hay ningún «]» después, el corchete de fuera tampoco se cierra y el recorrido acaba devolviendo el mismo None.",
+  "ocurrencia": 3
+ },
+ {
+  "archivo": "gitpush_studio/core/ignore.py",
+  "funcion": "IgnoreMatcher.ignored",
+  "operador": "sin la orden",
+  "original": "return False",
+  "cambiado": "pass",
+  "motivo": "Un comparador vacío no tiene con qué casar: todas las comprobaciones de después dan «no» y se devuelve lo mismo."
+ },
+ {
+  "archivo": "gitpush_studio/core/ignore.py",
+  "funcion": "IgnoreMatcher.ignored_path",
+  "operador": "sin la orden",
+  "original": "return False",
+  "cambiado": "pass",
+  "motivo": "Un comparador vacío no tiene con qué casar: lo que sigue pregunta por cada carpeta y por el archivo, y todas las respuestas son «no»."
+ },
+ {
+  "archivo": "gitpush_studio/core/ignore.py",
+  "funcion": "read_gitignore",
+  "operador": "sin la orden",
+  "original": "return []",
+  "cambiado": "pass",
+  "motivo": "Sin .gitignore (o si es una carpeta), leerlo falla y el «except» de debajo devuelve la misma lista vacía."
+ },
+ {
+  "archivo": "gitpush_studio/core/txtparts.py",
+  "funcion": "is_part_file",
+  "operador": "sin la orden",
+  "original": "return False",
+  "cambiado": "pass",
+  "motivo": "Es el «return False» del «except»: sin él devuelve None, y quien llama solo pregunta «¿es una parte nuestra?».",
+  "ocurrencia": 2
+ },
+ {
+  "archivo": "gitpush_studio/core/snapshot.py",
+  "funcion": "safe_name",
+  "operador": "sin la orden",
+  "original": "return \"\"",
+  "cambiado": "pass",
+  "motivo": "Sin ninguna parte en el nombre, todo lo que viene después acaba devolviendo '' igualmente (no hay parte que revisar y unir cero partes da la cadena vacía). La salida temprana solo lo dice antes."
+ },
+ {
+  "archivo": "gitpush_studio/core/snapshot.py",
+  "funcion": "remove_tree",
+  "operador": "condición",
+  "original": "sys.version_info >= (3, 12)",
+  "cambiado": "not (sys.version_info >= (3, 12))",
+  "motivo": "En Python 3.12 y 3.13 la forma antigua (`onerror`) sigue funcionando igual, sin avisar siquiera: está desaconsejada, nada más. Con Python 3.9 sí se nota (la forma nueva no existe y falla), y la suite se ejecuta también ahí."
+ },
+ {
+  "archivo": "gitpush_studio/core/snapshot.py",
+  "funcion": "put_in_place",
+  "operador": "sin la orden",
+  "original": "raise DestinoOcupado() from None",
+  "cambiado": "pass",
+  "motivo": "Son dos barreras para lo mismo. Si la carpeta de destino no se puede quitar porque tiene algo, el renombrado de después tampoco puede (ningún sistema renombra una carpeta sobre algo que no sea una carpeta vacía) y la segunda comprobación lanza el mismo aviso. La primera está para decirlo antes y sin depender de eso."
+ },
+ {
+  "archivo": "gitpush_studio/core/snapshot.py",
+  "funcion": "write_marker",
+  "operador": "constante",
+  "original": "False",
+  "cambiado": "True",
+  "motivo": "No cambian lo que queda guardado ni lo que se lee después: una decide si las letras con tilde se escriben tal cual o con su código (al leer sale lo mismo) y la otra si se espera a que el disco confirme (solo tarda más)."
+ },
+ {
+  "archivo": "gitpush_studio/core/snapshot.py",
+  "funcion": "write_marker",
+  "operador": "constante",
+  "original": "False",
+  "cambiado": "True",
+  "motivo": "No cambian lo que queda guardado ni lo que se lee después: una decide si las letras con tilde se escriben tal cual o con su código (al leer sale lo mismo) y la otra si se espera a que el disco confirme (solo tarda más).",
+  "ocurrencia": 1
+ },
+ {
+  "archivo": "gitpush_studio/core/git.py",
+  "funcion": "Git.tracked_matching",
+  "operador": "sin la orden",
+  "original": "return None",
+  "cambiado": "pass",
+  "motivo": "Es la última orden de la función (después solo queda borrar el archivo temporal): sin ella la función termina igual y Python devuelve None de todos modos.",
+  "ocurrencia": 1
+ },
+ {
+  "archivo": "gitpush_studio/core/git.py",
+  "funcion": "Git.untracked_matching",
+  "operador": "sin la orden",
+  "original": "return None",
+  "cambiado": "pass",
+  "motivo": "Es la última orden de la función (después solo queda borrar el archivo temporal): sin ella la función termina igual y Python devuelve None de todos modos.",
+  "ocurrencia": 1
+ },
+ {
+  "archivo": "gitpush_studio/core/publish.py",
+  "funcion": "_hide",
+  "operador": "constante",
+  "original": "True",
+  "cambiado": "False",
+  "motivo": "Segunda barrera: si la lista privada no se deja leer, quien la escribe justo después (write_private) vuelve a leerla antes de tocarla y se para con el mismo aviso, sin escribir nada. Aquí se pide además para pararse antes."
+ },
+ {
+  "archivo": "gitpush_studio/core/publish.py",
+  "funcion": "_rebeldes",
+  "operador": "sin la orden",
+  "original": "return []",
+  "cambiado": "pass",
+  "motivo": "Sin nada que case con la lista privada, la pregunta siguiente se haría sobre una lista vacía, y esa devuelve vacío sin llamar a git: el mismo resultado. La salida temprana solo lo dice antes.",
+  "ocurrencia": 1
+ },
+ {
+  "archivo": "gitpush_studio/core/safekeeping.py",
+  "funcion": "_signature_of",
+  "operador": "sin la orden",
+  "original": "return None",
+  "cambiado": "pass",
+  "motivo": "Es la última orden de la función: sin ella la función termina igual y Python devuelve None de todos modos."
+ },
+ {
+  "archivo": "gitpush_studio/core/safekeeping.py",
+  "funcion": "tracked_index",
+  "operador": "sin la orden",
+  "original": "continue",
+  "cambiado": "pass",
+  "motivo": "Git separa siempre los datos de la ruta con un tabulador. El único trozo sin tabulador es el vacío que queda tras el último separador, y ese tampoco tiene los tres campos que se piden justo después: no se apunta nada, con salto o sin él."
+ },
+ {
+  "archivo": "gitpush_studio/core/safekeeping.py",
+  "funcion": "tree_entries",
+  "operador": "sin la orden",
+  "original": "continue",
+  "cambiado": "pass",
+  "motivo": "Git separa siempre los datos de la ruta con un tabulador. El único trozo sin tabulador es el vacío que queda tras el último separador, y ese tampoco tiene los tres campos que se piden justo después: no se apunta nada, con salto o sin él."
+ },
+ {
+  "archivo": "gitpush_studio/core/safekeeping.py",
+  "funcion": "files_at_risk",
+  "operador": "sin la orden",
+  "original": "continue",
+  "cambiado": "pass",
+  "motivo": "Solo evita mirar dos veces el mismo tramo de ruta. Mirarlo otra vez da lo mismo: lo que está en riesgo se guarda en un conjunto (no hay repetidos) y un tramo que es un archivo no añade repositorios a la lista."
+ },
+ {
+  "archivo": "gitpush_studio/core/safekeeping.py",
+  "funcion": "files_at_risk",
+  "operador": "sin la orden",
+  "original": "vistos_dirs.add(tramo)",
+  "cambiado": "pass",
+  "motivo": "Solo evita mirar dos veces el mismo tramo de ruta. Mirarlo otra vez da lo mismo: lo que está en riesgo se guarda en un conjunto (no hay repetidos) y un tramo que es un archivo no añade repositorios a la lista."
+ },
+ {
+  "archivo": "gitpush_studio/core/safekeeping.py",
+  "funcion": "snapshot_tree",
+  "operador": "sin la orden",
+  "original": "continue",
+  "cambiado": "pass",
+  "motivo": "Es una carpeta (un submódulo ya apuntado en la línea de antes): lo que queda de la vuelta solo actúa con enlaces y con archivos normales, y una carpeta no es ninguna de las dos cosas.",
+  "ocurrencia": 2
+ },
+ {
+  "archivo": "gitpush_studio/core/safekeeping.py",
+  "funcion": "snapshot_tree",
+  "operador": "sin la orden",
+  "original": "continue",
+  "cambiado": "pass",
+  "motivo": "Es la última orden de la vuelta del bucle: con ella o sin ella se pasa al enlace siguiente.",
+  "ocurrencia": 3
+ },
+ {
+  "archivo": "gitpush_studio/core/safekeeping.py",
+  "funcion": "_write_exact",
+  "operador": "sin la orden",
+  "original": "os.unlink(ruta)",
+  "cambiado": "pass",
+  "motivo": "El reemplazo de justo después (os.replace) sustituye el enlace mismo, no escribe a través de él: el resultado es idéntico. Quitarlo antes solo lo deja dicho.",
+  "ocurrencia": 1
+ },
+ {
+  "archivo": "gitpush_studio/core/sync.py",
+  "funcion": "fetch_branch",
+  "operador": "y ↔ o",
+  "original": "p.stdout or \"\"",
+  "cambiado": "(p.stdout) and (\"\")",
+  "motivo": "Git escribe sus errores por la salida de error; la salida normal de un `fetch` que falla va vacía. Sin ella, el texto en el que se busca el motivo del fallo es el mismo."
+ },
+ {
+  "archivo": "gitpush_studio/core/sync.py",
+  "funcion": "fetch_branch",
+  "operador": "y ↔ o",
+  "original": "p.stdout or \"\"",
+  "cambiado": "(p.stdout) and (\"\")",
+  "motivo": "Git escribe sus errores por la salida de error; la salida normal de un `fetch` que falla va vacía. Sin ella, el texto en el que se busca el motivo del fallo es el mismo.",
+  "ocurrencia": 1
+ },
+ {
+  "archivo": "gitpush_studio/core/sync.py",
+  "funcion": "apply",
+  "operador": "sin la orden",
+  "original": "require_branch(branch)",
+  "cambiado": "pass",
+  "motivo": "Segunda barrera: `fetch_branch` vuelve a comprobar el nombre de la rama antes de hablar con GitHub, con el mismo aviso y sin haber tocado nada. Aquí se pide para pararse antes."
+ },
+ {
+  "archivo": "gitpush_studio/core/sync.py",
+  "funcion": "_apply_merge",
+  "operador": "sin la orden",
+  "original": "guardia.watch(plan.at_risk)",
+  "cambiado": "pass",
+  "motivo": "En este modo todo lo que se pisa de verdad ya está vigilado tal como lo vio el plan (`expect`, la línea de antes): un archivo donde GitHub trae una carpeta, o al revés, detiene el plan, así que `watch` solo añade rutas que no se llegan a escribir. Se deja porque vigilar de más no cuesta nada. (En el modo espejo sí hace falta, y ahí tiene su prueba.)"
+ },
+ {
+  "archivo": "gitpush_studio/core/remotes.py",
+  "funcion": "configured_origin",
+  "operador": "sin la orden",
+  "original": "continue",
+  "cambiado": "pass",
+  "motivo": "Una línea de cabecera («[sección]») no tiene la forma «url = …»: seguir con ella no encuentra nada y se pasa a la línea siguiente igual."
+ },
+ {
+  "archivo": "gitpush_studio/core/publish.py",
+  "funcion": "PublishContext.__init__",
+  "operador": "constante",
+  "original": "False",
+  "cambiado": "True",
+  "motivo": "Es el valor inicial de un dato (si la rama ya existe en GitHub) que el paso de la rama asigna siempre antes de que nadie lo lea: los pasos que lo leen van después."
+ },
+ {
+  "archivo": "gitpush_studio/core/publish.py",
+  "funcion": "step_identity",
+  "operador": "y ↔ o",
+  "original": "job.user and job.email",
+  "cambiado": "(job.user) or (job.email)",
+  "motivo": "Una identidad a medias (nombre sin correo, o al revés) no llega a este paso: la validación del trabajo la rechaza antes de empezar («Completa nombre Y correo, o deja ambos vacíos»). Con los dos o con ninguno, «y» y «o» dicen lo mismo."
+ },
+ {
+  "archivo": "gitpush_studio/core/publish.py",
+  "funcion": "_dejar_de_rastrear_lo_ignorado",
+  "operador": "sin la orden",
+  "original": "return",
+  "cambiado": "pass",
+  "motivo": "Sin ningún patrón, la pregunta de después (qué rastreado casa con ellos) devuelve una lista vacía sin llamar a git, y con la lista vacía se sale igual dos líneas más abajo. La salida temprana solo lo dice antes."
+ },
+ {
+  "archivo": "gitpush_studio/core/publish.py",
+  "funcion": "_rebeldes",
+  "operador": "sin la orden",
+  "original": "return []",
+  "cambiado": "pass",
+  "motivo": "Sin ningún patrón, la pregunta de después (qué sin rastrear casa con ellos) devuelve una lista vacía sin llamar a git, y con la lista vacía se devuelve vacío igual. La salida temprana solo lo dice antes."
+ },
+ {
+  "archivo": "gitpush_studio/core/publish.py",
+  "funcion": "nested_repos_to_skip",
+  "operador": "y ↔ o",
+  "original": "item.startswith(b\"?? \") and item.endswith(b\"/\")",
+  "cambiado": "(item.startswith(b\"?? \")) or (item.endswith(b\"/\"))",
+  "motivo": "Lo que decide es la comprobación de la línea siguiente: que dentro haya un «.git». Un archivo suelto sin rastrear no puede tenerlo, y lo único que git acaba en «/» en esa salida son las carpetas sin rastrear (que ya empiezan por «??»)."
+ },
+ {
+  "archivo": "gitpush_studio/core/publish.py",
+  "funcion": "nested_repos_to_skip",
+  "operador": "sin la orden",
+  "original": "return []",
+  "cambiado": "pass",
+  "motivo": "Sin candidatos, lo que sigue filtra una lista vacía y devuelve vacío igual. La salida temprana solo ahorra leer el .gitmodules."
+ },
+ {
+  "archivo": "gitpush_studio/core/publish.py",
+  "funcion": "embedded_repos",
+  "operador": "sin la orden",
+  "original": "return []",
+  "cambiado": "pass",
+  "motivo": "Sin enlaces nuevos, lo que sigue filtra una lista vacía y devuelve vacío igual. La salida temprana solo ahorra leer el .gitmodules."
+ },
+ {
+  "archivo": "gitpush_studio/core/publish.py",
+  "funcion": "_identity",
+  "operador": "y ↔ o",
+  "original": "job.user and job.email",
+  "cambiado": "(job.user) or (job.email)",
+  "motivo": "Una identidad a medias (nombre sin correo, o al revés) no llega hasta aquí: la validación del trabajo la rechaza antes de empezar. Con los dos o con ninguno, «y» y «o» dicen lo mismo."
+ },
+ {
+  "archivo": "gitpush_studio/core/publish.py",
+  "funcion": "_devolver_lo_apartado",
+  "operador": "sin la orden",
+  "original": "raise IsADirectoryError(dst)",
+  "cambiado": "pass",
+  "motivo": "Segunda barrera: el sistema tampoco deja reemplazar una carpeta por un archivo. El `os.replace` de la línea siguiente falla con el mismo tipo de error y el archivo se apunta igual entre los no devueltos, intacto donde se apartó."
+ },
+ {
+  "archivo": "gitpush_studio/core/publish.py",
+  "funcion": "publish_many",
+  "operador": "sin la orden",
+  "original": "return []",
+  "cambiado": "pass",
+  "motivo": "Sin trabajos, lo que sigue no tiene nada que repartir y devuelve la misma lista vacía."
+ },
+ {
+  "archivo": "gitpush_studio/core/publish.py",
+  "funcion": "_identity",
+  "operador": "condición",
+  "original": "job.user and job.email",
+  "cambiado": "not (job.user and job.email)",
+  "motivo": "Esa identidad es de reserva: solo se usa si git no sabe quién eres al hacer la copia. Y para llegar a ese punto el commit de la publicación ya se ha hecho (es el paso anterior), así que git lo sabe y la de reserva no llega a usarse, valga lo que valga."
+ },
+ {
+  "archivo": "gitpush_studio/core/exclude.py",
+  "funcion": "write_private",
+  "operador": "sin la orden",
+  "original": "ruta.parent.mkdir(parents=True, exist_ok=True)",
+  "cambiado": "pass",
+  "motivo": "La escritura atómica de la línea siguiente (`write_bytes`) ya crea la carpeta si falta: con esta orden o sin ella, la lista se escribe igual."
+ },
+ {
+  "archivo": "gitpush_studio/core/apply_txt.py",
+  "funcion": "build_patched",
+  "operador": "constante",
+  "original": "False",
+  "cambiado": "True",
+  "motivo": "Es el valor inicial de un dato que el bucle asigna siempre antes de que se lea: si el TXT trae alguna línea, esa línea o es igual o es nueva (y en los dos casos se asigna); si no trae ninguna, no se llega a reescribir el archivo.",
+  "ocurrencia": 1
+ }
+]

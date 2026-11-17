@@ -47,7 +47,7 @@ def make_bare(where, name):
 
 def remote_files(bare, branch="main"):
     p = subprocess.run(["git", "ls-tree", "-r", "--name-only", branch],
-                       cwd=bare, capture_output=True, text=True)
+                       cwd=bare, capture_output=True, text=True, encoding="utf-8")
     return sorted(x for x in p.stdout.splitlines() if x)
 
 
@@ -417,7 +417,7 @@ class HeadlessUITests(HeadlessCase):
                          ["LICENSE", "app.js", "bueno.txt", "index.html"])
         self.assertEqual(subprocess.run(
             ["git", "show", "main:index.html"], cwd=self.bare,
-            capture_output=True, text=True).stdout, "<h1>hola</h1>\n")
+            capture_output=True, text=True, encoding="utf-8").stdout, "<h1>hola</h1>\n")
         self.assertTrue((self.proj / "borrador.txt").exists())
         self.assertEqual((self.proj / "index.html").read_text("utf-8"),
                          "<h1>editado</h1>\n")
@@ -817,7 +817,7 @@ class HeadlessUITests(HeadlessCase):
         pc2 = Path(clone(self.bare, Path(self.tmp) / "pc2"))
         write(self.proj, "vendor", "archivo de GitHub\n")
         self.publish_form()
-        (pc2 / ".git" / "info" / "exclude").write_text("vendor/\n")
+        (pc2 / ".git" / "info" / "exclude").write_text("vendor/\n", encoding="utf-8")
         sub = pc2 / "vendor"
         sub.mkdir()
         subprocess.run(["git", "init", "-q", str(sub)], check=True,
@@ -850,7 +850,7 @@ class HeadlessUITests(HeadlessCase):
         rama = g.backup(str(self.proj))
         (self.proj / "borrador.txt").unlink()
         antes = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.proj,
-                               capture_output=True, text=True).stdout
+                               capture_output=True, text=True, encoding="utf-8").stdout
         dlg = HistoryDialog(a)
         tkstub.Scheduler.pump(lambda: not dlg.running and dlg.versions)
         respaldo = [v for v in dlg.versions if v.branch == rama][0]
@@ -864,7 +864,7 @@ class HeadlessUITests(HeadlessCase):
                          "sin publicar\n")
         self.assertEqual(subprocess.run(["git", "rev-parse", "HEAD"],
                                         cwd=self.proj, capture_output=True,
-                                        text=True).stdout, antes)
+                                        text=True, encoding="utf-8").stdout, antes)
         self.assertIn("Respaldo recuperado", a.status_pill.text)
 
     def test_history_dialog_restore(self):
@@ -888,7 +888,7 @@ class HeadlessUITests(HeadlessCase):
         self.publish_form()                       # GitHub vuelve a v1
         self.assertEqual(subprocess.run(
             ["git", "show", "main:app.js"], cwd=self.bare, capture_output=True,
-            text=True).stdout, "console.log(1)\n")
+            text=True, encoding="utf-8").stdout, "console.log(1)\n")
 
     def test_branch_dialog(self):
         a = self.app
@@ -1418,6 +1418,194 @@ class BatchPublishDialogTests(HeadlessCase):
         dlg.close()
         self.assertIn("mientras preparaba el lote", self.console())
         self.assertFalse(dlg.winfo_exists())
+
+    # ---- lo que se ignora en el lote ---------------------------------
+    def set_main_box(self, texto):
+        self.app.t_ignore.delete("1.0", "end")
+        self.app.t_ignore.insert("1.0", texto)
+
+    def set_dialog_box(self, dlg, texto):
+        dlg.t_ignore.delete("1.0", "end")
+        dlg.t_ignore.insert("1.0", texto)
+        dlg._refresh_ignores()             # lo que hace soltar una tecla
+
+    def publish_batch(self, dlg=None):
+        """«Publicar» de verdad desde el diálogo (hilo, plan y cola), con
+        los dos repositorios bare locales en lugar de GitHub."""
+        from gitpush_studio.core import batch as batch_mod
+        dlg = dlg or self.open()
+        dlg.e_owner.delete(0, "end")
+        dlg.e_owner.insert(0, "ana")
+        self.fill_rows(dlg, [(self.proj, "uno"), (self.proj2, "dos")])
+        for row in dlg.rows:
+            row.set_txt(False)
+        self.app.v_preview.set(False)
+        self.app.v_check.set(False)
+        destinos = {"uno": self.bare, "dos": self.bare2}
+        with mock.patch.object(batch_mod, "repo_url",
+                               lambda owner, name: destinos[name]):
+            dlg._publish()
+            tkstub.Scheduler.pump(
+                lambda: not dlg.winfo_exists()
+                and not self.app.controller.running,
+                step=self.answer_dialogs)
+        tkstub.Scheduler.run_due()
+        return dlg
+
+    def questions(self):
+        return [c[1][1] for c in tkstub.Messagebox.calls
+                if c[0] == "askyesno"]
+
+    def test_the_ignore_box_is_here_and_is_the_main_one(self):
+        # La ventana principal queda bloqueada con el diálogo abierto: el
+        # cuadro tiene que poder verse y editarse AQUÍ, y es el mismo.
+        self.set_main_box("node_modules/\nnotas/\n")
+        dlg = self.open()
+        self.assertEqual(dlg.ignore_lines(), ["node_modules/", "notas/"])
+        self.set_dialog_box(dlg, "node_modules/\nnotas/\nextra/\n")
+        dlg.close()
+        self.assertEqual(self.app.ignore_lines(),
+                         ["node_modules/", "notas/", "extra/"])
+
+    def test_a_project_keeps_what_its_profile_leaves_out(self):
+        # El fallo: «dos» dejaba fuera «notas/» y «secreto.txt» en su
+        # perfil, pero en un lote con el cuadro de otro se PUBLICABAN.
+        write(self.proj2, "notas/privado.md", "notas de dos\n")
+        write(self.proj2, "secreto.txt", "clave de dos\n")
+        self.app.profiles["dos"] = {"folder": str(self.proj2),
+                                    "ignore": "notas/\nsecreto.txt"}
+        self.set_main_box("node_modules/\n")
+        dlg = self.open()
+        self.fill_rows(dlg, [(self.proj, "uno"), (self.proj2, "dos")])
+        self.assertEqual([r.btn_ignores.text for r in dlg.rows],
+                         ["🙈 1", "🙈 3"])
+        self.publish_batch(dlg)
+        self.assertEqual(remote_files(self.bare2), ["LICENSE", "main.c"])
+        self.assertEqual(self.questions(), [], "nada que volver a subir")
+
+    def test_removing_a_line_asks_and_then_publishes_it_again(self):
+        write(self.proj, "secreto.txt", "clave de uno\n")
+        write(self.proj2, "secreto.txt", "clave de dos\n")
+        self.set_main_box("node_modules/\nsecreto.txt\n")
+        self.publish_batch()
+        self.assertNotIn("secreto.txt", remote_files(self.bare))
+        self.assertNotIn("secreto.txt", remote_files(self.bare2))
+        # El usuario quita la línea en el cuadro del lote y publica.
+        dlg = self.open()
+        self.set_dialog_box(dlg, "node_modules/\n")
+        tkstub.Messagebox.calls.clear()
+        tkstub.Messagebox.ANSWER = True
+        self.publish_batch(dlg)
+        preguntas = self.questions()
+        self.assertEqual(len(preguntas), 1, "una sola pregunta, para todos")
+        self.assertIn("· uno: secreto.txt", preguntas[0])
+        self.assertIn("· dos: secreto.txt", preguntas[0])
+        self.assertEqual(tkstub.Messagebox.last_options.get("default"), "no",
+                         "volver a publicar nunca puede ir por defecto")
+        self.assertIn("secreto.txt", remote_files(self.bare))
+        self.assertIn("secreto.txt", remote_files(self.bare2))
+        # Y no vuelve sola al cuadro (antes reaparecía tras publicar).
+        self.assertNotIn("secreto.txt", self.app.ignore_lines())
+
+    def test_saying_no_keeps_it_out_and_does_not_ask_again(self):
+        write(self.proj, "secreto.txt", "clave de uno\n")
+        write(self.proj2, "secreto.txt", "clave de dos\n")
+        self.set_main_box("node_modules/\nsecreto.txt\n")
+        self.publish_batch()
+        dlg = self.open()
+        self.set_dialog_box(dlg, "node_modules/\n")
+        tkstub.Messagebox.calls.clear()
+        tkstub.Messagebox.ANSWER = False
+        self.publish_batch(dlg)
+        self.assertEqual(len(self.questions()), 1)
+        self.assertNotIn("secreto.txt", remote_files(self.bare))
+        self.assertNotIn("secreto.txt", remote_files(self.bare2))
+        # En el proyecto del formulario vuelve al cuadro; en el otro, se
+        # apunta para no volver a preguntar.
+        self.assertIn("secreto.txt", self.app.ignore_lines())
+        from gitpush_studio.core.batch_ignore import KEPT_KEY, kept_patterns
+        self.assertIn("secreto.txt", kept_patterns(
+            self.app.config_data.get(KEPT_KEY), str(self.proj2)))
+        tkstub.Messagebox.calls.clear()
+        tkstub.Messagebox.ANSWER = True
+        self.publish_batch()
+        self.assertEqual(self.questions(), [], "no se vuelve a preguntar")
+        self.assertNotIn("secreto.txt", remote_files(self.bare2))
+
+    def test_saying_no_puts_the_form_line_back_at_once(self):
+        # Como al publicar solo: en el proyecto del formulario, «no»
+        # devuelve la línea al cuadro YA (al de aquí y al principal), sin
+        # esperar a que acabe la publicación (que podría ni empezar).
+        write(self.proj, "secreto.txt", "clave de uno\n")
+        self.set_main_box("node_modules/\nsecreto.txt\n")
+        self.publish_batch()
+        dlg = self.open()
+        self.fill_rows(dlg, [(self.proj, "uno"), (self.proj2, "dos")])
+        self.set_dialog_box(dlg, "node_modules/\n")
+        tkstub.Messagebox.ANSWER = False
+        dlg._apply_ignore_box()
+        dlg._decide_releases(dlg._entries())
+        self.assertIn("secreto.txt", self.app.ignore_lines())
+        self.assertIn("secreto.txt", dlg.ignore_lines())
+        dlg.destroy()
+
+    def test_a_form_list_never_seen_is_shown_not_offered(self):
+        # La carpeta del formulario deja fuera algo que el cuadro aún no
+        # había enseñado (nunca se cargó): no cuenta como quitado. Se
+        # enseña en los dos cuadros, y un reintento no lo ofrece.
+        from gitpush_studio.core.exclude import Private, write_private
+        subprocess.run(["git", "init", "-q", str(self.proj)], check=True)
+        write_private(str(self.proj), Private(("oculto/",), ()))
+        self.app._ignore_seen.clear()
+        self.set_main_box("node_modules/\n")
+        dlg = self.open()
+        self.fill_rows(dlg, [(self.proj, "uno"), (self.proj2, "dos")])
+        tkstub.Messagebox.calls.clear()
+        for _intento in range(2):
+            dlg._apply_ignore_box()
+            dlg._decide_releases(dlg._entries())
+        self.assertEqual(self.questions(), [])
+        self.assertIn("oculto/", dlg.ignore_lines())
+        self.assertIn("oculto/", self.app.ignore_lines())
+        dlg.destroy()
+
+    def test_the_eye_of_a_row_says_what_it_leaves_out_and_why(self):
+        write(self.proj2, "secreto.txt", "clave de dos\n")
+        self.app.profiles["dos"] = {"folder": str(self.proj2),
+                                    "ignore": "notas/"}
+        self.set_main_box("node_modules/\n")
+        dlg = self.open()
+        self.fill_rows(dlg, [(self.proj, "uno"), (self.proj2, "dos")])
+        dlg._show_ignores(dlg.rows[1])
+        texto = dlg.lbl_status.text
+        self.assertIn("«dos» deja fuera 2", texto)
+        self.assertIn("de sus perfiles: notas/", texto)
+        # Lo escrito en el cuadro se nota al momento en cada fila.
+        self.set_dialog_box(dlg, "node_modules/\n*.log\n")
+        self.assertEqual(dlg.rows[1].btn_ignores.text, "🙈 3")
+        dlg.destroy()
+
+    def test_review_exclusions_go_to_their_folder_not_a_namesake(self):
+        # Un perfil «dos» de OTRA carpeta, seleccionado: la revisión de la
+        # fila «dos» (carpeta proj2) no puede acabar en él ni en el cuadro.
+        from gitpush_studio.core.batch_ignore import KEPT_KEY, kept_patterns
+        from gitpush_studio.core.publish import PublishJob
+        otra = Path(self.tmp) / "otra"
+        otra.mkdir()
+        self.app.profiles["dos"] = {"folder": str(otra),
+                                    "ignore": "node_modules/"}
+        self.app.selected_profile = "dos"
+        self.set_main_box("node_modules/\n")
+        fila = PublishJob(folder=str(self.proj2), url=self.bare2, name="dos")
+        self.app.on_review_ignored(fila, ["/clave.pem"])
+        self.assertEqual(self.app.profiles["dos"]["ignore"], "node_modules/")
+        self.assertNotIn("/clave.pem", self.app.ignore_lines())
+        self.assertIn("/clave.pem", kept_patterns(
+            self.app.config_data.get(KEPT_KEY), str(self.proj2)))
+        # La del formulario sí llega al cuadro.
+        propia = PublishJob(folder=str(self.proj), url=self.bare)
+        self.app.on_review_ignored(propia, ["/a.pem"])
+        self.assertIn("/a.pem", self.app.ignore_lines())
 
     def test_the_row_limit_is_announced_not_silent(self):
         dlg = self.open()

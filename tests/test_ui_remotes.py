@@ -19,7 +19,7 @@ import tests.tkstub as tkstub
 
 tkstub.install()
 
-from tests.gitenv import HAVE_GIT, git                            # noqa: E402
+from tests.gitenv import GIT_FATAL, HAVE_GIT, failing_git, git    # noqa: E402
 from tests.test_ui_headless import (HeadlessCase, make_bare,      # noqa: E402
                                     remote_files, write)
 
@@ -132,6 +132,25 @@ class FolderChangeTests(HeadlessCase):
         self.assertEqual(self.console().count("Al publicar te preguntaré"),
                          1)
         self.assertEqual(a.e_url.get(), self.otro)       # no se cambia sola
+
+    def test_a_git_that_cannot_tell_changes_nothing_and_breaks_nothing(self):
+        # Al salir del campo solo se rellena o se avisa. Si git no puede
+        # decir a qué repositorio está conectada la carpeta, no se hace
+        # ninguna de las dos cosas (y no salta ningún error): la pregunta
+        # de verdad se hace al publicar.
+        a = self.app
+        for url in ("", self.otro):
+            with self.subTest(url=url):
+                a.e_url.delete(0, "end")
+                a.e_url.insert(0, url)
+                a.e_folder.delete(0, "end")
+                a.e_folder.insert(0, str(self.proj))
+                antes = self.console()
+                with failing_git(["remote", "get-url", "origin"],
+                                 code=GIT_FATAL):
+                    a.folder_changed()
+                self.assertEqual(a.e_url.get(), url)
+                self.assertEqual(self.console(), antes)
 
     def test_a_token_in_the_origin_never_reaches_the_form(self):
         token = "ghp_" + "".join(chr(ord("a") + i % 26) for i in range(36))

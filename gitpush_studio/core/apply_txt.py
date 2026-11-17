@@ -419,9 +419,9 @@ def build_patched(original: _Original, new_lines: Sequence[str],
     last_was_new = False
     for code in codes:
         if code.tag == diff.EQUAL:
+            # Solo la ÚLTIMA línea del original puede no tener fin, y
+            # detrás de ella ya no hay más líneas iguales que copiar.
             for index in range(code.a_start, code.a_end):
-                if unterminated:
-                    out.append(newline_bytes)
                 raw_line = original.raw_lines[index]
                 out.append(raw_line)
                 unterminated = not raw_line.endswith(line_feed)

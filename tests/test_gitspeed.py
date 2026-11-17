@@ -50,7 +50,7 @@ class TuneTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.repo = self.tmp / "repo"
         init_repo(self.repo)
-        (self.repo / "a.txt").write_text("a\n")
+        (self.repo / "a.txt").write_text("a\n", encoding="utf-8")
         commit_all(self.repo)
         gitspeed.forget()
         self.addCleanup(gitspeed.forget)

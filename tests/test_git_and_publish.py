@@ -31,13 +31,13 @@ def make_bare(where, name):
 
 def remote_files(bare, branch="main"):
     p = subprocess.run(["git", "ls-tree", "-r", "--name-only", branch],
-                       cwd=bare, capture_output=True, text=True)
+                       cwd=bare, capture_output=True, text=True, encoding="utf-8")
     return sorted(x for x in p.stdout.splitlines() if x)
 
 
 def remote_file(bare, rel, branch="main"):
     p = subprocess.run(["git", "show", f"{branch}:{rel}"], cwd=bare,
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, encoding="utf-8")
     return p.stdout
 
 
@@ -45,7 +45,7 @@ def remote_mentions(bare, text, branch="main"):
     """Archivos del remoto que contienen `text` (p. ej. el nombre de algo
     que se excluyó: no tiene que aparecer en ningún sitio de GitHub)."""
     p = subprocess.run(["git", "grep", "-l", "-F", "-e", text, branch],
-                       cwd=bare, capture_output=True, text=True)
+                       cwd=bare, capture_output=True, text=True, encoding="utf-8")
     return sorted(x.split(":", 1)[-1] for x in p.stdout.splitlines() if x)
 
 
@@ -500,7 +500,7 @@ class PublishPipelineTests(unittest.TestCase):
         self.assertEqual(r.status, "ok", r.message)
         self.assertEqual(remote_files(self.bare), ["solo.txt"])
         log = subprocess.run(["git", "log", "--oneline", "main"],
-                             cwd=self.bare, capture_output=True, text=True)
+                             cwd=self.bare, capture_output=True, text=True, encoding="utf-8")
         self.assertGreaterEqual(len(log.stdout.splitlines()), 3)
 
     def test_preview_rejected_cancels_without_pushing(self):

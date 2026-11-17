@@ -306,7 +306,9 @@ def _apply_mirror(git, folder, remoto, identity, say, respaldo):
 
     say("⬇⬆ Dejando la carpeta igual que GitHub…", "out")
     git.run(["reset", "--hard", "-q", remoto], cwd=folder, check=True)
-    sobran = untracked(git, folder)
+    # Lo que sobra se quita al final y solo si está en la copia. Si git
+    # no sabe decir qué sobra, no se quita nada (lo demás ya está hecho).
+    sobran = untracked(git, folder, check=False)
     conservados = []
     if sobran:
         _, conservados = remove_verified(git, folder, copia, sobran)

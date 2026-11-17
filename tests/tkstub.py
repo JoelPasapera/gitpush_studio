@@ -298,9 +298,13 @@ class Messagebox:
     def showwarning(cls, *a, **k):
         cls._rec("warning", *a)
 
+    # Las opciones de la última pregunta (p. ej. qué botón va por defecto).
+    last_options = {}
+
     @classmethod
     def askyesno(cls, *a, **k):
         cls._rec("askyesno", *a)
+        cls.last_options = dict(k)
         return cls.ANSWER
 
 

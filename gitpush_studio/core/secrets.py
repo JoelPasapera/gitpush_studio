@@ -54,7 +54,8 @@ def _dpapi(data, encrypt):
 # ------------------------------------------------------------------ #
 def _run(args, stdin_text=None):
     p = subprocess.run(args, input=stdin_text, capture_output=True,
-                       text=True, timeout=15, creationflags=NO_WINDOW)
+                       text=True, encoding="utf-8", errors="replace",
+                       timeout=15, creationflags=NO_WINDOW)
     if p.returncode != 0:
         raise OSError((p.stderr or p.stdout or "").strip()[:200])
     return (p.stdout or "").strip()

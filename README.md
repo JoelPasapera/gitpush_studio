@@ -1,4 +1,4 @@
-# GitPush Studio 3.6.1
+# GitPush Studio 3.7.0
 
 Publica, clona y empaqueta tus proyectos de GitHub sin tocar la terminal;
 varias carpetas a la vez a tu misma cuenta, cada una con su TXT; y
@@ -19,6 +19,19 @@ menos escrituras en el disco (ver «Qué cambia en 3.6»). La 3.6.1 corrige lo
 que en los repositorios de verdad seguía yendo **uno a uno** (con ghidra,
 más consultas de las 5.000 que da GitHub por hora) y dos casos en los que
 un commit o una mención **faltaban** en el TXT (ver «Qué cambia en 3.6.1»).
+La 3.6.2 hace que «Publicar varias carpetas» respete de verdad lo que se
+ignora: cada proyecto conserva lo de sus perfiles (antes se **publicaba**), el
+cuadro se ve y se edita en la propia ventana, y quitar una línea vuelve a
+publicar lo que dejaba fuera, preguntando antes (ver «Qué cambia en 3.6.2»).
+La 3.7 no añade funciones: **prueba de verdad el código que borra y sobrescribe**. Había
+374 líneas de ese código que ninguna prueba ejecutaba; al probarlas aparecieron fallos
+de los que importan —borrar o escribir **fuera de la carpeta del proyecto** a través de un
+enlace, borrar la carpeta de destino al fallar una clonación, publicar lo excluido si la lista
+no se podía leer— y están corregidos. Después se hizo fallar **cada orden de git de cada
+operación, una por una**, y apareció otra familia: cuando git no contestaba, el fallo se
+tomaba por un «no hay nada» y se seguía (una copia de seguridad incompleta, un `.env` pisado
+sin copia, lo excluido publicado). También corregido. Y las pruebas se ejecutan solas **en
+Windows y en Linux con cada cambio** (ver «Qué cambia en 3.7»).
 
 La 3.3 cerró el círculo con las IA: el TXT del proyecto se le pasa a una IA
 (con los secretos tachados, sin lo que no aporta, solo lo que cambió y
@@ -59,6 +72,7 @@ gitpush_studio/
 │   ├── exclude.py       lo que no se publica, en la lista privada de git
 │   │                    (.git/info/exclude): nunca en el .gitignore, solo crece
 │   ├── batch.py         varias carpetas a una misma cuenta: validar · resolver URLs · plan
+│   ├── batch_ignore.py  lo que deja fuera cada proyecto del lote · qué vuelve a publicarse
 │   ├── reader.py        lectura por lotes con memoria acotada y ritmo MEDIDO (1 hilo si abrir
 │   │                    es instantáneo, hasta 16 si cada apertura espera al antivirus);
 │   │                    nunca sigue enlaces ni abre tuberías
@@ -144,14 +158,39 @@ gitpush_studio/
                          · apply_txt · history_scan · why · remote · issues_txt
 tools/
 ├── benchmark.py         proyecto sintético grande y tiempos de cada operación
-├── mutaciones.py        pruebas de mutación: rompe el código a propósito y exige que las
-│                        pruebas lo detecten
-├── mutaciones_seguridad.json   las mutaciones del código que borra, pisa o publica archivos
+├── estatico.py          revisión estática sin instalar nada: nombres sin definir, lo que
+│                        Python 3.9 no entiende, texto sin codificación, caracteres invisibles
+├── cobertura.py         qué líneas ejecutan las pruebas; exige ENTERAS las zonas delicadas
+├── zonas_delicadas.json lo que borra o sobrescribe archivos y lo que decide qué se publica
+├── mutaciones.py        pruebas de mutación escritas a mano: rompe el código a propósito y
+│                        exige que las pruebas lo detecten
+├── mutaciones_seguridad.json   esas mutaciones (el código que borra, pisa o publica archivos)
+├── mutaciones_auto.py   las automáticas: rompe TODO lo rompible de las zonas delicadas
+├── mutaciones_aceptadas.json   las roturas que dan igual, cada una con su motivo
+├── copias.py            cada trabajador rompe y prueba una COPIA del proyecto, nunca el tuyo
+├── consola.py           la salida de las herramientas no falla por un «✔» en Windows
 ├── crear_icono.py       dibuja el icono (PNG e ICO escritos a mano)
 └── construir_exe.py     «GitPush Studio.exe» con PyInstaller (sin Python instalado)
-.github/workflows/windows-exe.yml   el .exe se construye solo al publicar una etiqueta «v…»
-tests/                   932 pruebas; las de seguridad comparan FOTOS completas de
-                         carpeta y remoto antes/después (nada cambia fuera de lo aprobado)
+.github/workflows/pruebas.yml       las pruebas en Windows y Linux, con cada cambio
+.github/workflows/windows-exe.yml   el .exe al publicar una etiqueta «v…», si las pruebas pasan
+tests/                   1671 pruebas; las de seguridad comparan FOTOS completas de
+                         carpeta y remoto antes/después (nada cambia fuera de lo aprobado).
+                         No dependen de la configuración de git del equipo (`__init__.py`)
+├── test_git_faults.py   cada orden de git de cada operación falla una vez: no se pierde
+│                        nada, y lo que pasa en cada caso es lo que está revisado
+├── test_git_faults_publish.py   lo mismo al publicar: lo excluido nunca llega a GitHub
+├── test_git_answers.py  «no lo sé» no es «no»: qué se hace cuando git no contesta
+├── test_through_links.py    nada se borra ni se escribe a través de un enlace a otra carpeta
+├── test_pull_merge.py   traer cambios, caso a caso: lo que GitHub borró, añadió o cambió,
+│                        enlaces, submódulos, historias separadas, git que no contesta
+├── test_pull_plan_edges.py  …y los bordes del plan que salieron de romperlo línea a línea
+├── test_clone_safety.py clonar y poner al día nunca borran lo que ya había en el destino
+├── test_backups_edges.py · test_atomic.py · test_publish_edges.py · test_apply_txt_edges.py
+│                        · test_exclusions_edges.py · test_snapshot_edges.py · test_zone_edges.py:
+│                        los bordes del código que borra, pisa o publica que antes no
+│                        ejecutaba ninguna prueba
+├── test_herramientas.py las herramientas de tools/ ven lo que tienen que ver
+├── test_windows_only.py lo que solo se puede comprobar en un Windows de verdad
 ├── test_apply_txt.py    aplicar un TXT: nunca fuera, nunca a través de enlaces, línea a
 │                        línea byte a byte, copia previa, nada si algo cambió entre medias
 ├── test_txt_for_ai.py   ningún secreto llega al TXT tachado; partes que nunca se aplican
@@ -185,8 +224,14 @@ pip install customtkinter          # solo para la interfaz gráfica
 python -m gitpush_studio           # interfaz
 python -m unittest discover -s tests -t . -v
 python -m unittest tests.test_safety tests.test_backups -v     # seguridad de datos
+python tools/estatico.py                   # revisión estática, sin instalar nada (segundos)
+python tools/cobertura.py --zonas          # la suite, y que ejecuta ENTERO lo que borra y pisa
+python tools/mutaciones.py                 # ¿las pruebas detectan los fallos? (el lote a mano)
+python tools/mutaciones_auto.py --diario d.jsonl   # …y todas las roturas automáticas (más de
+                                           # una hora; se puede cortar y seguir con la misma orden)
+python tools/mutaciones_auto.py --diario d.jsonl --tope 0   # las que sobrevivan, con TODAS las pruebas
+python tools/mutaciones_auto.py --revisar-aceptadas         # ¿las aceptadas siguen dando igual?
 python tools/benchmark.py --files 20000                         # rendimiento
-python tools/mutaciones.py                 # ¿las pruebas detectan los fallos? (~15 min)
 
 python -m gitpush_studio.cli publish --profile web --profile api --profile docs
 python -m gitpush_studio.cli publish --folder ./mi-app --url https://github.com/yo/mi-app.git --yes
@@ -456,8 +501,10 @@ proyecto, y el `.gitignore` se publica: en GitHub se leía `ArchivoEjemplo1.md`,
   abrir la carpeta sin su perfil o publicar varios proyectos con el cuadro de otro no vuelve
   a subir nada. Al elegir un proyecto, el cuadro enseña todo lo que ese proyecto ya deja
   fuera; si quitas una línea y publicas, primero se pregunta («Lo que dejaban fuera volverá a
-  publicarse… ¿Seguro?»), y si dices que no, vuelve al cuadro. La auto-publicación nunca
-  vuelve a publicar nada; en la línea de órdenes, `--unignore PATRÓN`.
+  publicarse… ¿Seguro?»), y si dices que no, vuelve al cuadro. En «Publicar varias carpetas»
+  igual: si un proyecto deja fuera algo que ya no pide nadie (ni el cuadro ni sus perfiles),
+  se pregunta antes de publicar, y lo que respondas con «no» se recuerda. La
+  auto-publicación nunca vuelve a publicar nada; en la línea de órdenes, `--unignore PATRÓN`.
 - **Manda el cuadro**: git da preferencia al `.gitignore` sobre su lista privada, así que un
   `!importante.log` en tu `.gitignore` podría colar algo que el cuadro excluye (`*.log`).
   Antes ganaba el cuadro porque sus líneas iban al final del `.gitignore`; ahora se comprueba
@@ -465,6 +512,219 @@ proyecto, y el `.gitignore` se publica: en GitHub se leía `ArchivoEjemplo1.md`,
 - La lista nunca se escribe a través de un enlace, se escribe de forma atómica, conserva lo
   que hubiera en ese archivo fuera de su bloque y, en un worktree, es la compartida que git
   consulta de verdad.
+
+## Qué cambia en 3.7
+
+No hay funciones nuevas. Esta versión se ha dedicado a una sola pregunta: **¿qué pasa si el
+código que borra y sobrescribe archivos tiene un fallo, y cómo se sabría?** La respuesta
+honesta en la 3.6.2 era «en parte no se sabría»: había 374 líneas de ese código que
+ninguna prueba ejecutaba (entre ellas, las que borran lo que GitHub borró al traer cambios, y
+el borrado de la carpeta tras una clonación fallida), y las pruebas en Windows solo se
+ejecutaban al publicar una etiqueta, sin impedir nada si fallaban.
+
+### Lo que apareció al probarlo, ya corregido
+
+- **Nada se toca a través de un enlace.** Si una carpeta del proyecto se había cambiado por
+  un enlace simbólico a otra (los datos movidos a otro disco, por ejemplo), el sistema enseña
+  lo de dentro como si siguiera en el proyecto, y la aplicación se lo creía:
+  - «Traer cambios» **borraba en la otra carpeta** lo que en GitHub se había borrado;
+  - recuperar un respaldo **borraba y escribía en la otra carpeta**;
+  - la copia de seguridad se llevaba los archivos del otro lado como si fueran del proyecto.
+
+  Ahora se hace lo que hace git: lo que hay al otro lado de un enlace no es de esta carpeta.
+  No se borra, no se escribe y no se copia; lo que GitHub cambió o añadió «ahí dentro» es un
+  choque y no se toca nada.
+- **Al publicar, lo excluido que vuelve a su sitio nunca atraviesa un enlace que venga de
+  GitHub.** En modo agregar/editar, los archivos excluidos que GitHub también tiene se apartan
+  mientras se combina y vuelven después. Si el repositorio traía un *enlace* donde tú tenías
+  una carpeta, tu archivo excluido (un `claves.txt`) acababa **donde apuntara ese enlace**,
+  que lo decide el repositorio y no tú. Ahora se queda donde se apartó, intacto, con su copia
+  en la rama de respaldo, y se avisa.
+- **Una clonación que falla ya no borra la carpeta de destino.** Se clonaba directamente en
+  el destino y, si algo fallaba o se pulsaba «Detener», se borraba esa carpeta entera. Con dos
+  repositorios del mismo nombre en una descarga múltiple, el fallo de uno se llevaba la copia
+  del otro. Ahora se clona en una carpeta temporal al lado y solo al terminar se pone en su
+  sitio (como ya hacían las instantáneas): lo único que se borra es esa carpeta temporal.
+- **Si la lista de lo que no se publica no se puede leer, no se publica.** Antes se seguía
+  como si estuviera vacía (y git, que tampoco podía leerla, subía lo que excluía).
+- **Un submódulo que llega al traer cambios se queda con su carpeta.** Sin ella, git lo veía
+  «borrado» y la siguiente publicación lo quitaba de GitHub sin que nadie lo pidiera.
+- **Los patrones de ignorar con corchetes siguen las reglas de git, una a una**, y ninguno
+  revienta. `[!]`, `[z-a]` o `[\]]` lanzaban una excepción; `[[:digit:]]` no se entendía (un
+  archivo que git excluía podía entrar en el TXT); un corchete sin cerrar excluía del TXT un
+  archivo que git sí publicaba. Comprobado contra git de verdad con 64 casos escritos a mano y
+  400 al azar.
+- **La línea de órdenes no se cae en Windows con la salida redirigida.** Con
+  `… > registro.txt` (o una tarea programada), el primer «✔» lanzaba un error a mitad de la
+  operación. Ahora sale un «?» y todo sigue.
+- **Un archivo que no se deja borrar al traer cambios** (abierto en otro programa) ya no es un
+  «error inesperado»: se dice cuál, y repetir la operación la termina.
+- **Una copia clonada que una vez no se pudo poner al día ya no se queda atascada.** Si un
+  archivo tuyo estaba en medio, la copia no se tocaba (bien), pero la descarga ya había movido
+  la marca de «lo que había la última vez»; desde entonces, toda actualización contestaba
+  «tiene commits propios; no la toco». Ahora la marca solo se mueve cuando la copia se ha
+  puesto al día de verdad.
+
+### «No lo sé» no es «no»: lo que pasaba si git fallaba a mitad
+
+Las operaciones que cambian tu carpeta hablan con git decenas de veces, y cualquiera de esas
+órdenes puede fallar: un antivirus que bloquea un archivo, el disco lleno, otro programa con
+el índice abierto. La pregunta nueva de esta versión fue: **¿y si falla justo esa?** Para
+contestarla se ejecuta cada operación tantas veces como órdenes de git lanza, sobre una
+carpeta recién copiada, haciendo fallar UNA cada vez (428 ejecuciones en total; ver «Cómo se prueba
+ahora»). Apareció un mismo error en varios sitios: cuando git no contestaba a una pregunta,
+el fallo se tomaba por una respuesta («no hay nada», «no existe», «no cambia nada») y se
+seguía adelante. Con un solo fallo de git, en el momento justo:
+
+- **Un archivo ignorado tuyo se pisaba sin copia.** Para saber qué archivos sin rastrear
+  (un `.env`, por ejemplo) va a pisar la versión que llega, se le pregunta a git qué trae
+  esa versión. Si la pregunta fallaba se daba por «no pisa nada»: no entraban en la copia de
+  seguridad, y se pisaban. Pasaba al traer cambios, en el modo espejo, al volver a una
+  versión, al publicar en modo agregar/editar y al poner al día una copia clonada (que no
+  hace copia: ahí la única protección era esa pregunta).
+- **La copia de seguridad podía salir incompleta sin avisar.** Si git no conseguía listar lo
+  rastreado (o lo no rastreado), la copia se hacía sin ello, se daba por buena, y después se
+  pisaban los archivos. Tus cambios sin publicar en esos archivos no quedaban en ningún
+  sitio.
+- **Tus commits sin publicar se quedaban sin rama.** En modo espejo, si fallaba la pregunta
+  «¿cuál es tu commit actual?» se entendía «todavía no hay ninguno», no se colgaban del
+  respaldo, y la rama pasaba a ser la de GitHub.
+- **Un respaldo se restauraba como si fuera una versión.** Un respaldo se recupera SIN
+  commit, porque puede guardar lo que nunca se publicó (un `.env` ignorado). Si fallaba la
+  lista de ramas, se tomaba por una versión cualquiera y se restauraba CON commit: ese `.env`
+  habría salido en la siguiente publicación.
+- **Publicar subía lo que mandaste excluir.** Si git no conseguía dejar de rastrear un
+  archivo excluido (desde el cuadro de ignorar, o desde la revisión de seguridad con «Ignorar
+  marcados»), la publicación seguía y lo subía. Lo mismo con los archivos que el cuadro deja
+  fuera y un «!» del `.gitignore` vuelve a incluir, si fallaba cualquiera de las dos
+  preguntas con las que se localizan.
+- **La vista previa se saltaba.** Si git no podía calcular qué iba a cambiar en GitHub se
+  enseñaba «nada que cambiar» y se subía sin preguntar.
+- **No se preguntaba «¿en cuál de los dos repositorios?».** Si fallaba la consulta del
+  remoto de la carpeta se entendía «no tiene», y una carpeta conectada a un repositorio se
+  publicaba en el otro, también en la publicación automática.
+- **Una rama local con el nombre de destino se perdía.** Al publicar en «main» desde otra
+  rama, la «main» que ya existiera se guarda antes con otro nombre; si fallaba la lista de
+  ramas se daba por «no existe» y se le pasaba por encima.
+- **«¿Hay conflictos sin resolver?»** se contestaba «no» si git no podía mirar.
+
+Todo eso está corregido con una sola regla: **una pregunta de la que depende qué se guarda,
+qué se pisa o qué se publica, si git no la contesta, detiene la operación antes de tocar
+nada.** Solo se sigue cuando hay otro camino igual de seguro (guardar los archivos uno a uno
+si falla el lote, combinar en una copia temporal si falla hacerlo en memoria) o cuando lo que
+falla es la limpieza del final, con todo lo importante ya hecho.
+
+Ninguno de estos casos se había visto en un uso real, que se sepa: hace falta que git falle
+en una orden concreta. Pero son exactamente los fallos que no avisan.
+
+### Lo que nadie defendía (lo dijeron las mutaciones)
+
+Romper el código línea a línea no encontró más fallos en lo que la aplicación hace, pero sí
+sitios donde un fallo futuro no se habría notado: el código estaba bien y **ninguna prueba lo
+defendía**. Ahora sí:
+
+- **Recuperar un respaldo de una versión anterior de la aplicación.** Si git no llegaba a
+  escribir los archivos, ninguna prueba habría notado que se dijera «recuperado» sin serlo.
+- **Traer cambios cuando GitHub solo modificó archivos** (sin ninguno nuevo). Si git no
+  apuntaba las versiones nuevas y nadie lo comprobaba, en la carpeta se escribirían las
+  viejas con la rama ya en la versión nueva: los cambios de GitHub «deshechos» por ti sin
+  haber tocado nada, listos para publicarse así.
+- **La copia de seguridad con nombres raros.** Un archivo cuyo nombre empieza por comillas o
+  acaba en retorno de carro, junto a otro con el nombre «limpio», tiene que guardarse con SU
+  contenido y no con el del otro.
+- **La revisión de seguridad.** Con «Subir con Git LFS», lo demás que estuviera marcado se
+  queda fuera; «Continuar» no esconde nada aunque hubiera algo marcado; «Detener» con la
+  pregunta (o con la vista previa) abierta no aplica lo marcado; en automático no se pregunta.
+- **El TXT en una subcarpeta**: su temporal de escritura (medio proyecto dentro, si hubo un
+  cierre brusco) también queda fuera de la publicación allí, no solo en la raíz.
+- **Un repositorio anidado que se cuela** en lo que se va a subir y no se puede sacar: se
+  para, en vez de publicar una carpeta que en GitHub no se abre.
+- **Lo que el registro dice sobre lo que queda fuera** («vuelve a publicarse…», «siguen
+  fuera…») es lo que se lee para saber qué se publica: está fijado frase a frase.
+- **Las instantáneas**: la versión anterior vuelve a su sitio también donde renombrar sobre
+  una carpeta vacía falla (Windows); lo que se detiene no sigue descargando; no quedan
+  archivos temporales ni abiertos, acabe como acabe.
+
+De paso apareció código que no hacía nada (una condición que no cambiaba el camino al
+descargar una instantánea, una anotación que nadie volvía a leer al esconder lo marcado en la
+revisión): quitado.
+
+### Cómo se prueba ahora
+
+- **Cada orden de git falla una vez** (`tests/test_git_faults.py` y
+  `tests/test_git_faults_publish.py`). Son 17 operaciones: traer cambios (con y sin commits tuyos,
+  con choques, con un git antiguo), el modo espejo, volver a una versión, recuperar un
+  respaldo, poner al día una copia clonada, aplicar un TXT y publicar (espejo, agregar/editar,
+  tras la revisión de seguridad, por primera vez, sobre otra rama). Cada una se ejecuta tantas
+  veces como órdenes de git lanza, con una fallando cada vez, y siempre se comprueba lo mismo:
+  no sale ninguna excepción; **no se pierde nada** (cada archivo que había sigue en su sitio,
+  o está en una rama de respaldo, o en tu último commit); tus commits siguen colgando de
+  alguna rama; un error deja todo como estaba o dice en qué rama quedó la copia; un «bien» es
+  verdad; no quedan temporales. Al publicar, además: **lo excluido no llega a GitHub ni queda
+  en un commit tuyo** (los archivos que no deben salir llevan una marca, y después de cada
+  pasada se busca en todo lo que tiene el repositorio de destino), un «error» deja GitHub como
+  estaba y un «bien» deja exactamente lo que debía. Y para cada operación está escrito, orden
+  por orden, qué pasa si falla (se sigue, se para sin tocar nada, se para a medias con la
+  copia hecha): si eso cambia, la prueba falla y enseña la tabla nueva para revisarla.
+- **Zonas delicadas** (`tools/zonas_delicadas.json`): la lista de lo que borra o sobrescribe
+  archivos y de lo que decide qué se publica (21 archivos). `python tools/cobertura.py
+  --zonas` ejecuta la suite y **falla si queda una sola línea de esas zonas sin ejecutar**. Lo
+  que de verdad no se puede ejecutar se marca en el propio código con su motivo
+  (`# sin cubrir: …`): ahora mismo, una línea (la variante para Python anterior a 3.12).
+- **Mutaciones automáticas** (`tools/mutaciones_auto.py`): rompe TODO lo que se puede romper
+  de forma mecánica en esas zonas —cada condición del revés, cada «y» por «o», cada llamada
+  suelta quitada, cada `except` que deja de capturar…— y comprueba que alguna prueba falla.
+  Con esta versión son 2673 roturas: 2595 detectadas, 78 que dan igual (cada una con su
+  motivo escrito) y ninguna sin detectar (ver «Cómo se sabe que las pruebas sirven»).
+- **El lote escrito a mano** (`tools/mutaciones.py`) ya no rompe tu carpeta: cada trabajador
+  usa una copia en una carpeta temporal, así que se ejecutan varias a la vez y un corte no
+  deja nada roto. 338 mutaciones, todas detectadas.
+- **Las pruebas no dependen de la configuración de git del equipo.** Se ejecutan con una
+  configuración propia y vacía (sin identidad, sin firma), o con la que trae Git para Windows
+  (`GITPUSH_PRUEBAS_GIT=windows`: finales de línea convertidos, sin enlaces simbólicos…), en
+  cualquier sistema. Y ninguna escribe ya en tu configuración global.
+- **Revisión estática sin instalar nada** (`tools/estatico.py`): nombres sin definir,
+  importaciones que sobran, sintaxis posterior a Python 3.9, caracteres invisibles, y texto
+  leído o escrito sin decir su codificación (en Windows no sería UTF-8).
+- **GitHub Actions en cada cambio** (`.github/workflows/pruebas.yml`): la suite en Windows y
+  en Linux, con Python 3.9 y 3.13, con las dos configuraciones de git, más la revisión
+  estática y las zonas delicadas. Ningún paso está marcado como «puede fallar». El `.exe`
+  solo se construye si las pruebas pasan en Windows.
+
+Lo que **no** se ha podido comprobar desde aquí: las 8 pruebas de `tests/test_windows_only.py`
+(el cifrado del token con DPAPI, archivos abiertos por otro programa, archivos de solo
+lectura) están escritas sin un Windows delante. Se ejecutarán por primera vez en el flujo de
+GitHub Actions; si alguna falla ahí, es una prueba mal escrita o un fallo real en Windows, y
+en los dos casos conviene saberlo.
+
+## Qué cambia en 3.6.2
+
+### «Publicar varias carpetas» respeta lo que se ignora
+
+En un lote, cada proyecto se publicaba con el cuadro «Archivos y carpetas a ignorar» de la
+ventana principal y con nada más. Eso fallaba de tres maneras:
+
+- **Lo que un proyecto dejaba fuera en su perfil se publicaba.** Si «dos» tenía en su perfil
+  `notas/` y `secreto.txt`, en un lote con el cuadro de otro proyecto los dos acababan en
+  GitHub. Ahora cada proyecto conserva lo suyo: lo del cuadro (para todos), lo de sus perfiles
+  guardados (los de su misma carpeta) y lo que ya dejaba fuera.
+- **Quitar una línea del cuadro no servía de nada**, y la línea volvía sola al cuadro al
+  terminar. Ahora, si un proyecto deja fuera algo que ya no pide nadie, antes de publicar se
+  pregunta, todos los proyectos en una misma lista («· dos: secreto.txt»), con «No» por
+  defecto. «Sí»: vuelve a publicarse (con la vista previa lo ves antes en cada proyecto).
+  «No»: sigue fuera y no se vuelve a preguntar; en el proyecto del formulario, vuelve al
+  cuadro, como al publicarlo solo.
+- **El diálogo solo decía cuántas líneas tenía el cuadro**, y la ventana principal queda
+  bloqueada mientras está abierto: no había forma de ver ni de cambiar lo que se ignoraba. Ahora
+  el cuadro está en el propio diálogo (es el mismo de la ventana principal: lo que escribas
+  ahí se queda también allí), y cada fila dice cuánto deja fuera («🙈 3»); al pulsarlo se ve
+  qué y de dónde viene («de sus perfiles: notas/; ya los dejaba fuera: secreto.txt»).
+
+Además, lo que la revisión de seguridad o la vista previa dejan fuera durante un lote se
+apuntaba buscando el proyecto por su **nombre**, que en el lote es el del repositorio: si
+coincidía con el de un perfil de **otra** carpeta, iba a parar a ese perfil y al cuadro del
+formulario. Ahora se busca por la carpeta, y queda apuntado como decidido (así el lote nunca
+pregunta si vuelve a publicarse).
 
 ## Qué cambia en 3.6.1
 
@@ -848,10 +1108,63 @@ en la copia lo ignorado que se va a pisar, aplicar lo que GitHub tiene aunque ha
 desde «Comprobar», seguir un enlace al escribir el TXT, pasar a git un nombre como patrón,
 mandar el token a otro servidor… Cada mutación que «sobrevive» es una prueba que falta.
 
-Resultado con esta versión: **264 de 264 mutaciones detectadas** (`tools/mutaciones_seguridad.json`:
+Ese lote está escrito a mano: cada mutación es una protección que alguien pensó. Desde la 3.7
+hay además **mutaciones automáticas** (`tools/mutaciones_auto.py`), que no dependen de que
+nadie se acuerde: recorren las zonas delicadas (`tools/zonas_delicadas.json`) y rompen todo
+lo que se puede romper de forma mecánica —cada condición del revés, cada «y» por «o», cada
+`not` quitado, cada comparación invertida, cada `True` por `False`, cada llamada suelta,
+`raise`, `continue` o `return` a mitad de función quitados, y cada `except` que deja de
+capturar—, ejecutando con cada rotura las pruebas que pasan por esa línea. Por una línea del
+camino de «publicar» pasan cientos, así que primero se ejecutan hasta 40, una de cada clase
+de pruebas antes que dos de la misma; lo que sobrevive a esas se repite con **todas** (`--tope
+0`), y solo eso cuenta como superviviente. Resultado con esta versión: **2673 roturas en los
+21 archivos de las zonas; 2595 detectadas, 78 aceptadas como equivalentes y ninguna sin
+detectar**. Hicieron falta las dos pasadas: más de cien sobrevivían a las 40 primeras pruebas
+y las detectó alguna de las demás, o una prueba nueva escrita al verlo.
+
+Las roturas que dan igual (el código roto hace exactamente lo mismo) están en
+`tools/mutaciones_aceptadas.json`, cada una con su motivo; lo que no está ahí, cuenta. Esa
+lista también se comprueba: `python tools/mutaciones_auto.py --revisar-aceptadas` ejecuta
+contra cada rotura aceptada todas las pruebas que pasan por ella, y la que alguna detecta
+no daba igual y sobra en la lista (la primera vez que se ejecutó encontró 12: se habían
+aceptado cuando ninguna prueba las notaba, y pruebas escritas después sí; fuera de la lista,
+cuentan como detectadas. Las 78 que quedan la pasan). Las dos herramientas trabajan sobre
+**copias** del proyecto en carpetas temporales: tu carpeta solo se lee.
+
+Resultado del lote escrito a mano con esta versión: **338 de 338 mutaciones detectadas**
+(`tools/mutaciones_seguridad.json`:
 copias de seguridad, borrado verificado, traer cambios, restaurar, publicar, vista previa, el
 TXT, el lector, la revisión de secretos, la red, las descargas y qué proyectos del lote
-están marcados para publicarse). Las 26 nuevas de la 3.6.1 defienden que un commit en dos
+están marcados para publicarse). Las 55 nuevas de la 3.7 defienden que nada se borre, se
+escriba ni se copie a través de un enlace a otra carpeta (al traer cambios, al recuperar un
+respaldo, en el borrado verificado, en la copia y al calcular lo que está en riesgo), que una
+carpeta cambiada por un enlace después de preparar el plan detenga el borrado, que lo
+apartado no vuelva a través de un enlace que puso GitHub, que una lista privada ilegible no
+se tome por vacía, que un archivo que no se deja borrar no se calle, que una clonación
+fallida borre su carpeta temporal y nunca el destino (ni lo que apareció en él), que un
+submódulo que llega tenga su carpeta y que la suya con contenido no se quite, que una carpeta
+de partes que no se puede mirar no se dé por nuestra, que un corchete sin cerrar, una
+barra dentro de un conjunto o una barra invertida suelta se lean como los lee git; que un
+fallo de git al contestar (qué hay en el índice, qué está sin rastrear, si hay conflictos, qué
+trae la otra versión, si un commit o una rama existen, qué remoto tiene la carpeta, qué casa
+con lo excluido, qué cambiaría en GitHub) no se tome por una respuesta vacía; que lo marcado
+en la revisión de seguridad se quede fuera también al elegir Git LFS, que «Continuar» no
+esconda nada y que «Detener» con una pregunta o la vista previa abiertas detenga de verdad;
+que el temporal del TXT no se publique desde una subcarpeta; que un repositorio anidado que
+no se puede sacar de lo que se sube detenga la publicación; que un respaldo antiguo no se dé
+por recuperado si git no escribió los archivos; que un archivo con comillas en el nombre no
+se guarde con el contenido de otro; que al traer cambios no se escriban versiones viejas si
+git no pudo apuntar las nuevas; y que una instantánea que no baja devuelva la anterior a su
+sitio. Las 19 de
+la 3.6.2 defienden lo que se ignora en
+«Publicar varias carpetas»: que lo de los perfiles de cada proyecto (y solo de los de su
+carpeta) no se publique, que lo decidido no se vuelva a preguntar y lo que pide un perfil no
+se ofrezca, que del proyecto del formulario solo se ofrezca lo que quitaste del cuadro y su
+perfil viejo no lo deshaga, que «sí» vuelva a publicarlo y «no» lo deje fuera (de vuelta al
+cuadro en el del formulario, apuntado en los demás), que la pregunta no se salte ni vaya
+por defecto, que lo escrito en el cuadro del diálogo cuente al publicar y no se pierda al
+cerrar, que lo que el formulario aún no había enseñado no se tome por quitado, y que lo que
+la revisión deja fuera en una fila no acabe en el perfil ni en el cuadro de otra carpeta. Las 26 nuevas de la 3.6.1 defienden que un commit en dos
 pull requests y una mención a dos issues salgan en los dos, que dos entradas sin
 identificador no se pisen, que una descarga a medias de la 3.6.0 se ponga al día tirando
 solo lo que podía estar mal (ni más, ni menos) y se ofrezca para seguir, que una identidad

@@ -37,7 +37,8 @@ from .ignore import (IgnoreMatcher, anchor_pattern, clean_patterns,
 from .licenses import normalize_key, write_license
 from .pack import consolidate_project, free_txt_path
 from .refnames import branch_problem
-from .safekeeping import backup as make_backup, files_at_risk, git_dir
+from .safekeeping import (backup as make_backup, files_at_risk, git_dir,
+                          inside_real_folders)
 from .scan import scan_entries, stats_lines
 from .urls import is_remote_url, parse_owner_repo, repo_web_url
 
@@ -433,7 +434,9 @@ def step_gitignore(ctx):
     git ya sabe qué queda fuera y la revisión mira exactamente lo que se
     subirá.
     """
-    antes = read_private(ctx.folder, ctx.git)
+    # Con `strict`: si la lista no se puede leer, no se publica (git
+    # tampoco la leería, y subiría todo lo que dejaba fuera).
+    antes = read_private(ctx.folder, ctx.git, strict=True)
     # Lo que versiones anteriores escribían del TXT en el .gitignore.
     viejos_txt = app_txt_lines(read_gitignore(ctx.folder))
     ctx.private = merged(antes, user=clean_patterns(ctx.patterns),
@@ -474,13 +477,14 @@ def _muestra(items, n=6):
 
 
 def _hide(ctx, patrones):
-    """Añade `patrones` al cuadro de esta publicación y a la lista privada
-    YA (no al .gitignore): si la publicación falla más adelante, la
-    próxima vez siguen fuera. Devuelve los que no estaban."""
-    for p in patrones:
-        if p not in ctx.patterns:
-            ctx.patterns.append(p)
-    actual = read_private(ctx.folder, ctx.git)
+    """Añade `patrones` a la lista privada YA (no al .gitignore): si la
+    publicación falla más adelante, la próxima vez siguen fuera. Devuelve
+    los que no estaban.
+
+    El cuadro de esta publicación (`ctx.patterns`) no se toca: desde el
+    paso de exclusiones lo que manda es la lista privada, y nadie vuelve
+    a leer el cuadro."""
+    actual = read_private(ctx.folder, ctx.git, strict=True)
     ctx.private = merged(actual, user=patrones)
     if ctx.private != actual:
         write_private(ctx.folder, ctx.private, ctx.git)
@@ -554,15 +558,33 @@ def _dejar_de_rastrear_lo_ignorado(ctx):
 LITERAL = ["--literal-pathspecs"]
 
 
+# Lo que se dice cuando no se puede garantizar que lo excluido se queda
+# fuera: no se publica.
+CANNOT_EXCLUDE = (
+    "No pude {} (git falló). Sin eso no puedo asegurar que lo que mandaste "
+    "dejar fuera se queda fuera, así que no he subido nada. Cierra los "
+    "programas que tengan abierto el proyecto y vuelve a publicar.")
+
+
 def _untrack(ctx, paths):
     """Si algo excluido ya estaba en un commit anterior, hay que dejar de
     rastrearlo (el archivo sigue en tu PC). Se apunta: si estaba en
     GitHub, desaparecerá de allí, y la vista previa tiene que decirlo
-    también en el modo agregar/editar."""
+    también en el modo agregar/editar.
+
+    Si git no consigue dejar de rastrearlo, lanza StepError: seguir sería
+    subir justo lo que se mandó excluir. (`--ignore-unmatch` hace que una
+    ruta que ya no estaba rastreada no cuente como fallo.)
+    """
     ctx.untracked_by_request.update(p.rstrip("/") for p in paths if p)
     for i in range(0, len(paths), 50):
-        ctx.run(LITERAL + ["rm", "-r", "--cached", "--ignore-unmatch", "--",
-                           *paths[i:i + 50]], check=False)
+        lote = paths[i:i + 50]
+        p = ctx.run(LITERAL + ["rm", "-r", "--cached", "--ignore-unmatch",
+                               "--", *lote], check=False)
+        if p.returncode != 0:
+            raise StepError(CANNOT_EXCLUDE.format(
+                f"dejar de rastrear «{lote[0]}»"
+                + (f" y {len(lote) - 1} más" if len(lote) > 1 else "")))
 
 
 def _rebeldes(ctx):
@@ -574,14 +596,23 @@ def _rebeldes(ctx):
     que seguir siendo así: lo que pones en el cuadro no se sube. Primero
     se pregunta qué casa con la lista privada sola, y de eso, qué subiría
     `git add` con las reglas de siempre.
+
+    Si git no contesta a alguna de las dos preguntas, lanza StepError:
+    «no lo sé» no es «ninguno», y con «ninguno» se subirían.
     """
     patrones = list(ctx.private.all)
     if not patrones:
         return []
+    pregunta = "comprobar qué deja fuera el cuadro de ignorar"
     casan = ctx.git.untracked_matching(ctx.folder, patrones)
+    if casan is None:
+        raise StepError(CANNOT_EXCLUDE.format(pregunta))
     if not casan:
         return []
-    return ctx.git.addable_among(ctx.folder, casan)
+    rebeldes = ctx.git.addable_among(ctx.folder, casan)
+    if rebeldes is None:
+        raise StepError(CANNOT_EXCLUDE.format(pregunta))
+    return rebeldes
 
 
 def _requested_removal(ctx, path):
@@ -792,10 +823,14 @@ def _apartar_rama_existente(ctx, destino):
 
     Nada se pierde: la rama sigue ahí con otro nombre y el usuario puede
     volver a ella cuando quiera.
+
+    Si existe o no se le pregunta a git de forma que un fallo no se
+    confunda con un «no» (`Git.sha` lanza StepError): con un «no» por
+    error, `branch -M` se llevaría esa rama por delante.
     """
-    ramas = set(ctx.git.local_branches(ctx.folder))
-    if destino not in ramas:
+    if not ctx.git.sha(ctx.folder, "refs/heads/" + destino):
         return
+    ramas = set(ctx.git.local_branches(ctx.folder))
     stamp = datetime.now().strftime("%Y-%m-%d-%H%M")
     nombre, i = f"{destino}-apartada-{stamp}", 2
     while nombre in ramas:
@@ -880,11 +915,8 @@ def _blocked(root, rel):
     partes = rel.split("/")
     for i in range(1, len(partes)):
         tramo = root.joinpath(*partes[:i])
-        try:
-            if not os.path.isdir(tramo) or os.path.islink(tramo):
-                return os.path.lexists(tramo)
-        except OSError:
-            return True
+        if not os.path.isdir(tramo) or os.path.islink(tramo):
+            return os.path.lexists(tramo)
     return False
 
 
@@ -1083,12 +1115,19 @@ def _apartar_lo_expuesto(ctx):
 
 def _devolver_lo_apartado(ctx, destino, movidos, rama):
     """Devuelve a su sitio lo apartado, por encima de lo que el merge
-    haya escrito en esas rutas (lo de GitHub sigue en el commit)."""
+    haya escrito en esas rutas (lo de GitHub sigue en el commit).
+
+    Nunca a través de un enlace: si lo que llegó de GitHub puso un enlace
+    donde había una carpeta tuya, devolver el archivo «a su sitio» lo
+    dejaría donde ese enlace apunte, que lo decide el repositorio y no
+    tú. Se queda donde está apartado, intacto, y se avisa."""
     perdidos = []
     for rel in movidos:
         src = os.path.join(destino, rel)
         dst = os.path.join(ctx.folder, rel)
         try:
+            if not inside_real_folders(ctx.folder, rel):
+                raise NotADirectoryError(dst)
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             if os.path.isdir(dst) and not os.path.islink(dst):
                 raise IsADirectoryError(dst)
@@ -1098,8 +1137,8 @@ def _devolver_lo_apartado(ctx, destino, movidos, rama):
     if perdidos:
         ctx.log(f"  ⚠ No pude devolver {len(perdidos)} archivo(s) a su "
                 f"sitio (por ejemplo «{perdidos[0]}»: lo que llegó de GitHub "
-                "ocupa esa ruta con un archivo o una carpeta). Están "
-                f"intactos en «{destino}»"
+                "ocupa esa ruta con un archivo, una carpeta o un enlace). "
+                f"Están intactos en «{destino}»"
                 + (f" y en la rama «{rama}»." if rama else "."), "warn")
     else:
         shutil.rmtree(destino, ignore_errors=True)

@@ -147,7 +147,7 @@ class UnredactTests(TmpCase):
         self.assertEqual(change.status, STATUS_MODIFIED, change.reason)
         self.assertEqual((change.added, change.removed), (1, 1))
         apply_plan(plan, ["config.py"], backup_root=self.tmp / "resp")
-        self.assertEqual((self.project / "config.py").read_text(),
+        self.assertEqual((self.project / "config.py").read_text(encoding="utf-8"),
                          original.replace("DEBUG = True", "DEBUG = False"))
 
     def test_the_whole_redacted_txt_back_changes_nothing(self):
@@ -375,7 +375,7 @@ class SplitTests(TmpCase):
         _text, third = self.pack(PackOptions(split_tokens=4000),
                                  use_git=False)
         self.assertNotEqual(Path(third["parts"][0]).parent, folder)
-        self.assertEqual((folder / "mis-notas.txt").read_text(),
+        self.assertEqual((folder / "mis-notas.txt").read_text(encoding="utf-8"),
                          "no me borres\n")
         for name in (Path(p).name for p in second["parts"]):
             self.assertTrue((folder / name).exists())

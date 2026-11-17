@@ -26,10 +26,12 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from tests.gitenv import HAVE_GIT, clone, git, init_bare
+from tests.gitenv import HAVE_GIT, clone, failing_git, git, init_bare
 
 from gitpush_studio.core import history, sync
 from gitpush_studio.core.exclude import read_private
@@ -219,14 +221,14 @@ class PublishNeverTouchesYourFolder(SafetyCase):
         # GitHub conserva el suyo (agregar/editar nunca borra allí).
         self.assertEqual(subprocess.run(
             ["git", "show", "main:config.env"], cwd=self.bare,
-            capture_output=True, text=True).stdout, "DE-GITHUB\n")
+            capture_output=True, text=True, encoding="utf-8").stdout, "DE-GITHUB\n")
         # Y hay copia exacta del tuyo por si algo hubiera fallado a medias.
         ramas = [b for b in Git().local_branches(self.proj)
                  if b.startswith("respaldo-")]
         self.assertEqual(len(ramas), 1)
         self.assertEqual(subprocess.run(
             ["git", "show", f"{ramas[0]}:config.env"], cwd=self.proj,
-            capture_output=True, text=True).stdout, "MIS-CLAVES-REALES\n")
+            capture_output=True, text=True, encoding="utf-8").stdout, "MIS-CLAVES-REALES\n")
 
     def test_addedit_failed_merge_still_keeps_your_private_files(self):
         """Si la combinación falla (lo borraste y GitHub lo cambió), git
@@ -299,7 +301,7 @@ class PublishNeverTouchesYourFolder(SafetyCase):
         self.assertEqual(publish(self.job()).status, "ok")
         shutil.rmtree(self.proj / "docs")
         write(self.proj, "docs", "MIS NOTAS (no se publican)\n")
-        (self.proj / ".git" / "info" / "exclude").write_text("docs\n")
+        (self.proj / ".git" / "info" / "exclude").write_text("docs\n", encoding="utf-8")
         cb = Callbacks(ask_preview=lambda a, m, d, mode: PreviewChoice(
             keep_deleted=list(d), restore_to_folder=True))
         r = publish(self.job(preview=True), cb)
@@ -448,8 +450,9 @@ class EmbeddedRepositoriesAreNotPublishedAsBrokenLinks(SafetyCase):
         antes = snapshot(self.proj)
         self.publish()
         self.assertEqual(sorted(remote_snapshot(self.bare)), ["a.txt"])
-        self.assertTrue(any("«vendor»" in linea and "NO se sube" in linea
-                            for linea in self.log), self.log)
+        self.assertEqual(self.warnings_about_nested(), [
+            "  ⚠ «vendor»: es otro repositorio de git dentro del proyecto "
+            "(tiene su propia carpeta .git), así que NO se sube."])
         self.assert_untouched(antes, snapshot(self.proj))
         self.assertEqual(git(self.proj / "vendor", "rev-parse",
                              "HEAD").strip(), cabeza)
@@ -458,6 +461,40 @@ class EmbeddedRepositoriesAreNotPublishedAsBrokenLinks(SafetyCase):
         self.publish(mode="addedit")
         self.assertEqual(sorted(remote_snapshot(self.bare)),
                          ["a.txt", "b.txt"])
+
+    def warnings_about_nested(self):
+        """Los avisos de repositorios anidados, hasta el primer punto
+        (lo que viene después es la explicación, siempre la misma)."""
+        return [linea.split(" Git solo guardaría")[0] for linea in self.log
+                if "propia carpeta .git" in linea]
+
+    def test_several_nested_repos_are_named_up_to_three(self):
+        for nombre in ("uno", "dos", "tres"):
+            self.nested(nombre)
+        self.publish()
+        self.assertEqual(self.warnings_about_nested(), [
+            "  ⚠ «dos», «tres», «uno»: son otros repositorios de git dentro "
+            "del proyecto (tienen su propia carpeta .git), así que NO se "
+            "suben."])
+        self.log.clear()
+        self.nested("cuatro")
+        write(self.proj, "b.txt", "B\n")
+        self.publish()
+        self.assertEqual(self.warnings_about_nested(), [
+            "  ⚠ «cuatro», «dos», «tres» y 1 más: son otros repositorios de "
+            "git dentro del proyecto (tienen su propia carpeta .git), así "
+            "que NO se suben."])
+        self.assertEqual(sorted(remote_snapshot(self.bare)),
+                         ["a.txt", "b.txt"])
+
+    def test_a_gitmodules_file_that_declares_nothing_is_not_an_error(self):
+        """Con un .gitmodules sin ningún submódulo, git contesta «no hay
+        ninguno» con un código de error. No es un fallo: no hay ninguno."""
+        self.nested("vendor")
+        write(self.proj, ".gitmodules", "")
+        self.publish()
+        self.assertEqual(sorted(remote_snapshot(self.bare)),
+                         [".gitmodules", "a.txt"])
 
     def test_auto_publish_does_not_see_a_nested_repo_as_a_change(self):
         """Git lo enseña siempre como «?? vendor/»: si contara, la
@@ -469,6 +506,34 @@ class EmbeddedRepositoriesAreNotPublishedAsBrokenLinks(SafetyCase):
         self.assertEqual(g.pending_changes(self.proj), [])
         write(self.proj, "nuevo.txt", "N\n")
         self.assertEqual(g.pending_changes(self.proj), ["nuevo.txt"])
+
+    def test_a_registered_submodule_that_moved_is_a_change_to_publish(self):
+        """Un submódulo declarado no es un repositorio «colado»: si avanza
+        a otro commit, eso sí hay que publicarlo."""
+        self.nested("lib")
+        write(self.proj, ".gitmodules", '[submodule "lib"]\n\tpath = lib\n'
+                                        '\turl = https://example.com/l.git\n')
+        self.publish()
+        g = Git()
+        self.assertEqual(g.pending_changes(self.proj), [])
+        write(self.proj / "lib", "lib.py", "x = 2\n")
+        git(self.proj / "lib", "commit", "-q", "--no-gpg-sign", "-am", "otro")
+        self.assertEqual(g.pending_changes(self.proj), ["lib"])
+
+    def test_a_deletion_is_a_change_unless_told_otherwise(self):
+        """En el modo agregar/editar lo borrado en la carpeta no se quita
+        de GitHub, y por eso no cuenta. Pero solo si se pide: por defecto
+        un borrado es un cambio (y decide, por ejemplo, que haga falta
+        una copia de seguridad)."""
+        self.publish()
+        (self.proj / "a.txt").unlink()
+        g = Git()
+        self.assertEqual(g.status_changes(self.proj), ["a.txt"])
+        self.assertEqual(g.pending_changes(self.proj), ["a.txt"])
+        self.assertEqual(g.status_changes(self.proj, ignore_deletions=True),
+                         [])
+        self.assertEqual(g.pending_changes(self.proj, ignore_deletions=True),
+                         [])
 
     def test_a_nested_repo_without_commits_does_not_break_publishing(self):
         """`git add` fallaba entero («does not have a commit checked out»)
@@ -530,6 +595,30 @@ class EmbeddedRepositoriesAreNotPublishedAsBrokenLinks(SafetyCase):
             self.assertEqual(remote_snapshot(self.bare), antes, modo)
 
 
+    def test_if_the_link_cannot_be_taken_back_nothing_is_published(self):
+        """Si un repositorio anidado se cuela en lo que se va a subir, la
+        red de seguridad lo saca. Y si git no puede sacarlo, no se
+        publica: en GitHub quedaría una carpeta que no se abre."""
+        self.publish()
+        antes = remote_snapshot(self.bare)
+        self.nested("vendor")
+        colado = mock.patch("gitpush_studio.core.publish."
+                            "nested_repos_to_skip", return_value=[])
+        sacar = ["--literal-pathspecs", "reset", "-q", "--"]
+        with colado, failing_git(sacar, code=128):
+            r = publish(PublishJob(folder=str(self.proj), url=self.bare,
+                                   user="T", email="t@x.y", preview=False,
+                                   check=False), Callbacks())
+        self.assertEqual(r.status, "error", r.message)
+        self.assertEqual(r.message, "Falló: git " + " ".join(sacar)
+                         + " vendor")
+        self.assertEqual(remote_snapshot(self.bare), antes)
+        # Sin el fallo, la red hace su trabajo: se publica sin el enlace.
+        with colado:
+            self.publish()
+        self.assertEqual(remote_snapshot(self.bare), antes)
+
+
 @unittest.skipUnless(HAVE_GIT, "git no disponible")
 class OnlyApprovedChangesReachGitHub(SafetyCase):
     """Invariante 2: en GitHub solo cambia lo aprobado en la vista previa."""
@@ -579,7 +668,7 @@ class OnlyApprovedChangesReachGitHub(SafetyCase):
 
     def remote_head(self):
         return subprocess.run(["git", "rev-parse", "main"], cwd=self.bare,
-                              capture_output=True, text=True).stdout.strip()
+                              capture_output=True, text=True, encoding="utf-8").stdout.strip()
 
     def assert_history_preserved(self, old_head):
         """La versión que había en GitHub debe seguir siendo antecesora de
@@ -607,7 +696,7 @@ class OnlyApprovedChangesReachGitHub(SafetyCase):
         self.assert_history_preserved(old_head)
         # Y lo anterior sigue siendo recuperable desde el propio GitHub.
         got = subprocess.run(["git", "show", f"{old_head}:a.txt"],
-                             cwd=self.bare, capture_output=True, text=True)
+                             cwd=self.bare, capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(got.stdout, "a.txt-v1\n")
 
     def test_a_concurrent_push_is_never_overwritten(self):
@@ -632,7 +721,7 @@ class OnlyApprovedChangesReachGitHub(SafetyCase):
         self.assertIn("de-mi-companero.txt", remote)
         self.assertEqual(subprocess.run(
             ["git", "show", "main:de-mi-companero.txt"], cwd=self.bare,
-            capture_output=True, text=True).stdout, "SU TRABAJO\n")
+            capture_output=True, text=True, encoding="utf-8").stdout, "SU TRABAJO\n")
 
     def test_cancelling_the_preview_changes_absolutely_nothing(self):
         write(self.proj, "a.txt", "a-v2\n")
@@ -1127,7 +1216,7 @@ class DestructiveOperationsAreAlwaysRecoverable(SafetyCase):
             "commit", "-qm", "unico-de-main")
         git(proj, "checkout", "-q", "dev")
         sha = subprocess.run(["git", "rev-parse", "main"], cwd=proj,
-                             capture_output=True, text=True).stdout.strip()
+                             capture_output=True, text=True, encoding="utf-8").stdout.strip()
 
         r = publish(PublishJob(folder=str(proj), url=bare, user="T",
                                email="t@x.y", preview=False, check=False,
@@ -1139,12 +1228,12 @@ class DestructiveOperationsAreAlwaysRecoverable(SafetyCase):
         # Y apunta exactamente al commit de antes: recuperable byte a byte.
         self.assertEqual(
             subprocess.run(["git", "rev-parse", apartadas[0]], cwd=proj,
-                           capture_output=True, text=True).stdout.strip(),
+                           capture_output=True, text=True, encoding="utf-8").stdout.strip(),
             sha)
         self.assertEqual(
             subprocess.run(["git", "show", apartadas[0] + ":solo_main.txt"],
                            cwd=proj, capture_output=True,
-                           text=True).stdout, "SOLO EN MAIN\n")
+                           text=True, encoding="utf-8").stdout, "SOLO EN MAIN\n")
 
 
 @unittest.skipUnless(HAVE_GIT, "git no disponible")
@@ -1318,6 +1407,40 @@ class TheProjectTxtNeverReachesGitHub(SafetyCase):
         self.assert_untouched(before, snapshot(self.proj))
         self.assertFalse((self.proj / ".gitignore").exists())
         self.assertNotIn("todo.txt", remote_snapshot(self.bare))
+
+    def test_an_old_leftover_of_writing_the_txt_is_cleaned_up(self):
+        """Un cierre brusco mientras se escribía el TXT deja un temporal
+        con medio proyecto dentro. Al volver a generarlo, el viejo se
+        borra; uno reciente (puede ser de otra ventana que lo está
+        escribiendo ahora) no se toca. Ninguno se publica."""
+        viejo = self.proj / ".proj.txt.abc123.tmp"
+        reciente = self.proj / ".proj.txt.def456.tmp"
+        for resto in (viejo, reciente):
+            resto.write_text("medio proyecto\n", encoding="utf-8")
+        hace_dos_horas = time.time() - 2 * 3600
+        os.utime(viejo, (hace_dos_horas, hace_dos_horas))
+        r = publish(self.job())
+        self.assertEqual(r.status, "ok", r.message)
+        self.assertFalse(viejo.exists(), "el temporal viejo sigue ahí")
+        self.assertEqual(reciente.read_text(encoding="utf-8"),
+                         "medio proyecto\n")
+        self.assertEqual(sorted(remote_snapshot(self.bare)),
+                         ["a.txt", "src/app.js"])
+
+    def test_a_txt_in_a_subfolder_keeps_its_leftovers_out_there_too(self):
+        """Lo que se deja fuera es el TXT y sus temporales DONDE están:
+        con el TXT en «docs/», un temporal suyo en «docs/» tampoco sube."""
+        write(self.proj, "docs/guia.md", "guía\n")
+        destino = self.proj / "docs" / "todo.txt"
+        resto = self.proj / "docs" / ".todo.txt.def456.tmp"
+        resto.write_text("medio proyecto\n", encoding="utf-8")
+        r = publish(self.job(consolidate_path=str(destino)))
+        self.assertEqual(r.status, "ok", r.message)
+        self.assertTrue(destino.is_file())
+        self.assertEqual(sorted(remote_snapshot(self.bare)),
+                         ["a.txt", "docs/guia.md", "src/app.js"])
+        self.assertEqual(list(read_private(self.proj).auto),
+                         ["/docs/todo.txt", "/docs/.todo.txt.*.tmp"])
 
     def test_without_the_box_no_txt_is_created_at_all(self):
         before = snapshot(self.proj)

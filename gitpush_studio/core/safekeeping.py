@@ -36,6 +36,13 @@ Y nada se borra «porque está en la copia»: antes de borrar se vuelve a
 calcular, con una implementación propia (`gitobj`), el identificador
 del contenido que hay en el disco, y solo se borra si coincide con lo
 guardado.
+
+Tampoco se toca nada A TRAVÉS DE UN ENLACE. Si una carpeta del proyecto
+se cambió por un enlace simbólico a otra (los datos se movieron a otro
+disco, por ejemplo), lo que hay al otro lado no es de esta carpeta: git
+lo da por borrado y nunca escribe ni borra ahí. Aquí igual: ni se
+guarda en la copia como si fuera del proyecto, ni se borra, ni se
+escribe (`inside_real_folders`).
 """
 
 import os
@@ -79,6 +86,47 @@ def _abs(folder, rel):
     return os.path.join(os.fspath(folder), rel)
 
 
+def _real_or_absent(ruta):
+    """¿Es una carpeta de verdad, o no hay nada todavía? Falso si es un
+    enlace o un archivo, y también si no se puede mirar."""
+    try:
+        info = os.lstat(ruta)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return stat.S_ISDIR(info.st_mode)
+
+
+def inside_real_folders(folder, rel, known=None):
+    """¿Se llega a `rel` pasando solo por carpetas de verdad?
+
+    Falso si algún tramo ANTERIOR al último es un enlace simbólico o un
+    archivo (o no se deja mirar). Lo que hay al otro lado de un enlace
+    no es de la carpeta, aunque el sistema lo enseñe como si estuviera
+    dentro: git nunca escribe ni borra a través de uno. Un tramo que
+    todavía no existe no estorba (se creará como carpeta normal).
+
+    Como git, una unión de Windows («junction») cuenta como carpeta.
+
+    `known` es un diccionario {tramo: bool} para no mirar mil veces la
+    misma carpeta dentro de una misma pasada; quien vaya a borrar algo
+    lo comprueba SIN él, justo antes.
+    """
+    raiz = os.fspath(folder)
+    partes = rel.split("/")
+    for i in range(1, len(partes)):
+        tramo = "/".join(partes[:i])
+        real = None if known is None else known.get(tramo)
+        if real is None:
+            real = _real_or_absent(os.path.join(raiz, *partes[:i]))
+            if known is not None:
+                known[tramo] = real
+        if not real:
+            return False
+    return True
+
+
 def git_dir(git, folder):
     """Carpeta real de git (también si `.git` es un archivo, como en los
     worktrees y los submódulos)."""
@@ -101,8 +149,12 @@ def operation_in_progress(folder, git=None):
 
 
 def unmerged_paths(git, folder):
-    """Rutas con conflictos sin resolver en el índice."""
-    p = git.run(["ls-files", "-u", "-z"], cwd=folder, check=False,
+    """Rutas con conflictos sin resolver en el índice.
+
+    Si git no puede leer el índice, lanza StepError: «no lo sé» no es
+    «no hay conflictos», y con esta respuesta se decide si se empieza.
+    """
+    p = git.run(["ls-files", "-u", "-z"], cwd=folder, check=True,
                 echo=False, binary=True)
     rutas = set()
     for item in (p.stdout or b"").split(b"\0"):
@@ -223,8 +275,14 @@ class FolderGuard:
 #  Qué hay en la carpeta                                              #
 # ------------------------------------------------------------------ #
 def tracked_index(git, folder):
-    """{ruta: (modo, sha)} del índice actual (lo rastreado)."""
-    p = git.run(["ls-files", "-s", "-z"], cwd=folder, check=False,
+    """{ruta: (modo, sha)} del índice actual (lo rastreado).
+
+    Si git no puede leerlo, lanza StepError. Con esta lista se decide
+    qué entra en la copia de seguridad y qué se vigila: tomar un fallo
+    por «no hay nada rastreado» dejaría la copia vacía sin avisar, justo
+    antes de pisar los archivos.
+    """
+    p = git.run(["ls-files", "-s", "-z"], cwd=folder, check=True,
                 echo=False, binary=True)
     out = {}
     for item in (p.stdout or b"").split(b"\0"):
@@ -238,23 +296,25 @@ def tracked_index(git, folder):
     return out
 
 
-def untracked(git, folder):
+def untracked(git, folder, check=True):
     """No rastreados que NO están ignorados (lo que vería «git status»,
-    aunque el usuario haya puesto status.showUntrackedFiles=no)."""
+    aunque el usuario haya puesto status.showUntrackedFiles=no).
+
+    Si git falla, lanza StepError: con esta lista se decide qué entra en
+    la copia de seguridad. `check=False` (un fallo es una lista vacía)
+    es solo para quien la usa para BORRAR lo que sobra cuando lo demás
+    ya está hecho: ahí, no saber qué sobra es no borrar nada.
+    """
     p = git.run(["ls-files", "-z", "--others", "--exclude-standard"],
-                cwd=folder, check=False, echo=False, binary=True)
+                cwd=folder, check=check, echo=False, binary=True)
     return _split_z(p.stdout)
 
 
-def tree_entries(git, folder, tree, check=True):
+def tree_entries(git, folder, tree):
     """{ruta: (modo, sha)} de todos los archivos de un árbol/commit.
-
-    Con `check=False`, un árbol que no existe devuelve None en vez de
-    lanzar StepError."""
+    Lanza StepError si git no puede leerlo (o si no existe)."""
     p = git.run(["ls-tree", "-r", "-z", "--full-tree", tree], cwd=folder,
-                check=check, echo=False, binary=True)
-    if p.returncode != 0:
-        return None
+                check=True, echo=False, binary=True)
     out = {}
     for item in (p.stdout or b"").split(b"\0"):
         meta, sep, ruta = item.partition(b"\t")
@@ -313,14 +373,18 @@ def files_at_risk(git, folder, target, strict=True):
     escribe archivo a archivo y nunca borra una carpeta con contenido
     (`restore_snapshot`): ahí ese repositorio no corre peligro.
     Cuando P es un submódulo en el destino, git deja la carpeta en paz y
-    no se cuenta.
+    no se cuenta. Tampoco lo que hay al otro lado de un enlace: git quita
+    el enlace (que sí cuenta, como archivo que estorba) y no toca más.
+
+    Si git no puede decir qué hay en `target` o en el índice, lanza
+    StepError: «no lo sé» no es «nada corre peligro». Con esta lista se
+    decide qué archivos ignorados se guardan antes de pisarlos.
     """
-    destino = tree_entries(git, folder, target, check=False)
-    if destino is None:
-        return []
+    destino = tree_entries(git, folder, target)
     rastreados = set(tracked_index(git, folder))
     raiz = os.fspath(folder)
     riesgo, vistos_dirs, repos = set(), set(), []
+    carpetas = {}
 
     def expande(rel, ruta):
         """Todo lo que hay dentro de una carpeta que git borraría."""
@@ -346,7 +410,7 @@ def files_at_risk(git, folder, target, strict=True):
                     riesgo.add(r)
 
     def vigila(rel, modo):
-        if rel in riesgo:
+        if not inside_real_folders(raiz, rel, carpetas):
             return
         ruta = _abs(raiz, rel)
         try:
@@ -448,11 +512,16 @@ def snapshot_tree(git, folder, extra=()):
     rutas = set(indice) | set(untracked(git, folder)) | set(extra)
     windows = os.name == "nt"
     entradas, a_hashear, enlaces = [], [], []
+    carpetas = {}
     for rel in sorted(rutas):
         try:
             info = os.lstat(_abs(raiz, rel))
         except OSError:
             continue                       # borrado en disco: no se guarda
+        if not inside_real_folders(raiz, rel, carpetas):
+            # Se llega por un enlace: no es de esta carpeta (git la da
+            # por borrada). El enlace en sí se guarda, como archivo.
+            continue
         en_indice = indice.get(rel)
         if stat.S_ISDIR(info.st_mode):
             # Submódulo o repositorio anidado: se guarda el enlace que
@@ -507,6 +576,10 @@ def snapshot_commit(git, folder, message, identity=None, extra=()):
     Devuelve (sha, nº de archivos) o ("", 0) si no hay nada que guardar.
     Si la carpeta está idéntica a HEAD, devuelve HEAD (no hace falta un
     commit nuevo para recordar algo que ya está en el historial).
+
+    El commit cuelga del actual: así el respaldo guarda también tus
+    commits sin publicar. (Si git no puede decir cuál es el actual,
+    `git.sha` lanza StepError en vez de dar por hecho que no hay.)
     """
     arbol, n = snapshot_tree(git, folder, extra)
     head = git.sha(folder)
@@ -580,17 +653,26 @@ def remove_verified(git, folder, snapshot, rutas):
     implementación propia del identificador de git).
 
     Devuelve (borradas, conservadas). Lo conservado se queda tal cual:
-    o no estaba en la copia o cambió después de hacerla.
+    o no estaba en la copia, o cambió después de hacerla, o se llega a
+    ello por un enlace (lo que hay al otro lado no es de esta carpeta).
+    Si git no deja leer la copia, no se puede comprobar nada y se
+    conserva todo: quien llama sigue con lo demás.
     """
     rutas = list(rutas)
     if not rutas:
         return [], []
-    guardado = tree_entries(git, folder, snapshot) if snapshot else {}
+    try:
+        guardado = tree_entries(git, folder, snapshot) if snapshot else {}
+    except StepError:
+        guardado = {}
     borradas, conservadas = [], []
     for rel in rutas:
         entrada = guardado.get(rel)
         ruta = _abs(folder, rel)
         if not entrada or entrada[0] == "160000":
+            conservadas.append(rel)
+            continue
+        if not inside_real_folders(folder, rel):
             conservadas.append(rel)
             continue
         try:
@@ -655,6 +737,10 @@ def restore_snapshot(git, folder, snapshot, safety):
     solo se borra o se pisa lo que está guardado allí, verificado byte a
     byte. Los archivos ignorados que no estaban en el respaldo se quedan.
 
+    Nunca a través de un enlace: si donde el respaldo tiene una carpeta
+    hay ahora un enlace (o un archivo) que no se pudo quitar, lo de
+    dentro no se escribe y se devuelve entre lo conservado.
+
     Devuelve (escritos, borrados, conservados).
     """
     raiz = os.fspath(folder)
@@ -674,13 +760,18 @@ def restore_snapshot(git, folder, snapshot, safety):
                     sobra.add(tramo)
             except OSError:
                 pass
-    sobra = {r for r in sobra if os.path.lexists(_abs(raiz, r))}
+    sobra = {r for r in sobra if os.path.lexists(_abs(raiz, r))
+             and inside_real_folders(raiz, r)}
     borrados, conservados = remove_verified(git, folder, safety, sorted(sobra))
 
     # 2. Lo que hay que escribir: solo lo que no está ya idéntico.
     pendientes = []
+    carpetas = {}
     for rel, (modo, sha) in sorted(objetivo.items()):
         if modo == "160000":
+            continue
+        if not inside_real_folders(raiz, rel, carpetas):
+            conservados.append(rel)        # un enlace o un archivo en medio
             continue
         ruta = _abs(raiz, rel)
         try:

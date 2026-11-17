@@ -5,8 +5,10 @@ Una `BatchEntry` es una fila de la lista: una carpeta, el nombre que
 tendrá su repositorio, si además se quiere el TXT del proyecto y si está
 marcada para publicarse en esta tanda. Una fila DESMARCADA sigue en la
 lista con sus datos, pero aquí no existe: no se comprueba, no se crea su
-repositorio en GitHub y nunca se convierte en un trabajo. Este módulo
-solo decide; no publica nada:
+repositorio en GitHub y nunca se convierte en un trabajo. Lo que cada
+fila deja fuera además de lo común, y lo que vuelve a publicarse, lo
+decide `batch_ignore` y viaja en la fila (`ignore`, `release`). Este
+módulo solo decide; no publica nada:
 
     suggest_repo_name   nombre de repositorio válido a partir de una carpeta
     suggest_for_folder  el del repositorio en el que ya publica, o el anterior
@@ -112,12 +114,19 @@ class BatchEntry:
     created: bool = False             # el repositorio se acaba de crear
     selected: bool = True             # marcada para publicarse ahora
     number: int = 0                   # su número en la lista (0: su orden)
+    # Lo que deja fuera además de lo común (sus perfiles) y lo que ya
+    # dejaba fuera y vuelve a publicarse porque se pidió (ver
+    # `batch_ignore`).
+    ignore: tuple = ()
+    release: tuple = ()
 
     def __post_init__(self):
         # Quien construye la fila puede traer un Path (de un diálogo de
         # carpetas, por ejemplo): aquí dentro siempre es texto.
         self.folder = str(self.folder or "")
         self.repo = str(self.repo or "")
+        self.ignore = tuple(self.ignore or ())
+        self.release = tuple(self.release or ())
 
     @property
     def label(self):
@@ -308,7 +317,9 @@ def jobs_from_entries(entries, base_state, token="", name_prefix=""):
     `base_state` son las opciones comunes (rama, modo, licencia, mensaje,
     patrones de ignorar…) con el mismo formato que usa la interfaz, así
     que un trabajo del lote y uno del formulario se construyen igual.
-    Cada fila manda en lo suyo: su carpeta, su URL y su TXT.
+    Cada fila manda en lo suyo: su carpeta, su URL, su TXT, lo que deja
+    fuera además de lo común (`ignore`) y lo que vuelve a publicarse
+    (`release`).
     """
     jobs = []
     for e in selected_entries(entries):        # una desmarcada, jamás
@@ -318,9 +329,22 @@ def jobs_from_entries(entries, base_state, token="", name_prefix=""):
         state["consolidate"] = bool(e.consolidate)
         state.pop("consolidate_path", None)   # cada TXT va en su carpeta
         job = PublishJob.from_state(state, name=name_prefix + e.label)
+        # Lo común y lo suyo; nada de lo suyo se pierde por ir en un lote.
+        job.ignore = _sin_repetir(list(job.ignore) + list(e.ignore))
+        job.release = list(e.release)
         job.token = token
         jobs.append(job)
     return jobs
+
+
+def _sin_repetir(patrones):
+    """Los patrones sin repetidos, en su orden."""
+    vistos, salida = set(), []
+    for p in patrones:
+        if p and p not in vistos:
+            vistos.add(p)
+            salida.append(p)
+    return salida
 
 
 def project_folders(parent, limit=200):

@@ -905,7 +905,29 @@ def build_parser():
     return p
 
 
+def tolerant_output():
+    """Que un símbolo que la salida no sabe escribir no tumbe el programa.
+
+    En Windows, cuando la salida va a un archivo o a otro programa
+    («… > registro.txt», una tarea programada), Python la escribe con la
+    codificación ANSI del sistema, y un «✔» o un «🛟» no existen ahí:
+    `print` lanzaba UnicodeEncodeError A MITAD de la operación. Ahora
+    sale un «?» en su lugar y todo sigue. En una consola normal no
+    cambia nada (ahí se escribe cualquier carácter)."""
+    for flujo in (sys.stdout, sys.stderr):
+        if flujo is None or getattr(flujo, "errors", None) != "strict":
+            continue
+        reconfigurar = getattr(flujo, "reconfigure", None)
+        if reconfigurar is None:
+            continue
+        try:
+            reconfigurar(errors="replace")
+        except (ValueError, OSError):
+            pass
+
+
 def main(argv=None):
+    tolerant_output()
     a = build_parser().parse_args(argv)
     try:
         return a.fn(a)
@@ -917,11 +939,24 @@ def main(argv=None):
         # error: se redirige la salida al vacío para que Python no
         # intente vaciar el buffer sobre un descriptor ya muerto y
         # acabe soltando una traza por pantalla.
-        try:
-            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
-        except OSError:
-            pass
+        _silenciar_salida()
         return 0
+
+
+def _silenciar_salida():
+    """Manda la salida estándar al vacío (sin dejar abierto el descriptor
+    que se usa para ello). Si no se puede, no pasa nada: era solo para
+    evitar una traza al salir."""
+    try:
+        nulo = os.open(os.devnull, os.O_WRONLY)
+    except OSError:
+        return
+    try:
+        os.dup2(nulo, sys.stdout.fileno())
+    except (OSError, ValueError):
+        pass
+    finally:
+        os.close(nulo)
 
 
 if __name__ == "__main__":

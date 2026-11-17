@@ -12,6 +12,7 @@ import customtkinter as ctk
 
 from ..core import config as cfg
 from ..core import remotes, startup
+from ..core.errors import StepError
 from ..core.exclude import read_private
 from ..core.fs import folder_key, normalize_path
 from ..core.git import Git
@@ -370,16 +371,23 @@ class FormMixin:
                                  else self.e_folder.get())
         if not carpeta or not Path(carpeta).is_dir():
             return
-        actual = remotes.folder_remote(carpeta)
+        url = self.e_url.get().strip()
+        try:
+            actual = remotes.folder_remote(carpeta)
+            conflict = remotes.find_conflict(carpeta, url) \
+                if actual and url else None
+        except StepError:
+            # Git no ha podido contestar. Aquí solo se rellena o se avisa:
+            # no se decide nada. Al publicar se vuelve a preguntar, y allí
+            # un fallo sí detiene la publicación.
+            return
         if not actual:
             return
-        url = self.e_url.get().strip()
         if not url:
             self.set_repo_url(without_credentials(actual))
             self.log(f"🔗 URL del repositorio tomada de la carpeta: "
                      f"{readable_url(actual)}", "dim")
             return
-        conflict = remotes.find_conflict(carpeta, url)
         if conflict is None:
             return
         pareja = (folder_key(carpeta), repository_key(url))

@@ -61,8 +61,8 @@ class LinuxWatcherTests(unittest.TestCase):
         self.addCleanup(self.watcher.stop)
 
     def test_changes_are_reported(self):
-        (self.tmp / "a.txt").write_text("1")
-        (self.tmp / "src" / "b.py").write_text("2")
+        (self.tmp / "a.txt").write_text("1", encoding="utf-8")
+        (self.tmp / "src" / "b.py").write_text("2", encoding="utf-8")
         self.assertTrue(wait_for(lambda: {"a.txt", "src/b.py"}
                                  <= set(self.seen)))
         os.rename(str(self.tmp / "a.txt"), str(self.tmp / "c.txt"))
@@ -73,13 +73,13 @@ class LinuxWatcherTests(unittest.TestCase):
         (self.tmp / "nueva").mkdir()
         self.assertTrue(wait_for(lambda: "nueva" in self.seen))
         time.sleep(0.2)
-        (self.tmp / "nueva" / "dentro.txt").write_text("x")
+        (self.tmp / "nueva" / "dentro.txt").write_text("x", encoding="utf-8")
         self.assertTrue(wait_for(lambda: "nueva/dentro.txt" in self.seen))
 
     def test_git_internals_and_heavy_folders_do_not_count(self):
-        (self.tmp / ".git" / "index").write_text("x")
-        (self.tmp / "node_modules" / "pkg" / "i.js").write_text("x")
-        (self.tmp / "testigo.txt").write_text("x")
+        (self.tmp / ".git" / "index").write_text("x", encoding="utf-8")
+        (self.tmp / "node_modules" / "pkg" / "i.js").write_text("x", encoding="utf-8")
+        (self.tmp / "testigo.txt").write_text("x", encoding="utf-8")
         self.assertTrue(wait_for(lambda: "testigo.txt" in self.seen))
         for rel in self.seen:
             self.assertFalse(rel and (rel.startswith(".git")
