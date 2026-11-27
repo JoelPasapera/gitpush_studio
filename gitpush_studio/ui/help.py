@@ -96,6 +96,16 @@ GUIDE = (
          "de la carpeta, nunca borra ni vacía nada, guarda antes una copia "
          "exacta y no marca lo que parece un resumen de la IA («… resto "
          "igual …»)."),
+        ("📦  Aplicar zip",
+         "para cuando te llega el proyecto entero en un zip (una versión "
+         "nueva): lo sueltas en la ventana o lo eliges, propone sola la "
+         "carpeta del proyecto y te enseña, archivo a archivo, qué cambia, "
+         "qué es nuevo y qué ya no viene. Escribe byte a byte lo que trae "
+         "el zip, no toca lo que ignoras (tu .env, tus datos) y no borra "
+         "nada que no marques uno a uno; antes guarda una copia exacta. "
+         "Después, «Publicar ahora» lo sube con el mensaje de la versión "
+         "sacado del README («Versión 3.8.0: …»), con la vista previa de "
+         "siempre."),
         ("🗂  Issues y PR a TXT",
          "todo lo que se habló en un repositorio de GitHub en un solo "
          "archivo de texto: cada issue y cada pull request (abiertos y "
@@ -138,7 +148,9 @@ GUIDE = (
          "ninguno; viene Apache 2.0 elegida y nunca toca la que ya exista."),
         ("🔑  Conectarme con mi token  (en Opciones)",
          "usa el token que guardaste para hablar con GitHub, así no te "
-         "pregunta la cuenta cada vez que publicas."),
+         "pregunta la cuenta cada vez que publicas. Para cambiarlo, pega el "
+         "nuevo en cualquier ventana que pida el token: se guarda en cuanto "
+         "GitHub lo acepta (si lo rechaza, sigue el de antes)."),
     )),
 )
 
@@ -161,7 +173,8 @@ DESKTOP = (
                 if key)),
     ("🖱  Arrastrar y soltar  (Windows)",
      "suelta una carpeta en la ventana y pasa a ser la del proyecto; "
-     "suelta un TXT y se abre «Aplicar TXT» con él."),
+     "suelta un TXT y se abre «Aplicar TXT» con él; suelta un zip y se "
+     "abre «Aplicar zip» con él."),
     ("🪟  Bandeja e inicio  (Windows)",
      "con la auto-publicación en marcha aparece un icono junto al reloj "
      "que avisa de cada publicación; al minimizar, la ventana se guarda "

@@ -1,10 +1,13 @@
 # -*- coding: utf-8 -*-
 """Clases base de los diálogos.
 
-    BaseDialog      título, colocación, grab, cierre; y, para los
-                    formularios largos, `scrolling_layout`: cabecera y pie
-                    (estado y botones) siempre a la vista y, entre medias,
-                    un cuerpo que se desplaza si la pantalla no da para más.
+    BaseDialog      título, colocación, grab y cierre: `dismiss` es LA
+                    forma de quitar la ventana (la usan «Cerrar», la X y
+                    el final de su trabajo) y ejecuta antes lo apuntado
+                    con `on_leave`; y, para los formularios largos,
+                    `scrolling_layout`: cabecera y pie (estado y botones)
+                    siempre a la vista y, entre medias, un cuerpo que se
+                    desplaza si la pantalla no da para más.
     DecisionDialog  una pregunta con respuesta única (vista previa,
                     revisión): `finish(resultado)` llama a `on_done`
                     exactamente una vez y cierra.
@@ -19,6 +22,7 @@ hilos solo encolan; los widgets se tocan en `handle`.
 import queue
 import threading
 import tkinter as tk
+from typing import Callable, List
 
 import customtkinter as ctk
 
@@ -27,6 +31,10 @@ from .theme import BG, MUTED, TEXT
 from .widgets import place_dialog, scrollable
 
 POLL_MS = 80
+# Margen a izquierda y derecha del pie de `scrolling_layout` (en las
+# unidades de customtkinter): lo que queda para sus botones es el ancho de
+# la ventana menos dos veces esto.
+FOOTER_PADX = 22
 
 
 class BaseDialog(ctk.CTkToplevel):
@@ -35,6 +43,9 @@ class BaseDialog(ctk.CTkToplevel):
     MIN_SIZE = (520, 420)
 
     def __init__(self, app, title=None, size=None, min_size=None):
+        # Antes que nada: si algo falla al construir la ventana, quitarla
+        # encuentra ya su lista (vacía).
+        self._leave_hooks: List[Callable[[], None]] = []
         super().__init__(app)
         self.app = app
         self.fonts = app.fonts
@@ -58,7 +69,40 @@ class BaseDialog(ctk.CTkToplevel):
         except tk.TclError:
             pass
 
-    def close(self):
+    def close(self) -> None:
+        """«Cerrar» y la X de la ventana: la quita con `dismiss`. Las
+        ventanas que antes tienen algo que parar (un trabajo en marcha) o
+        que contestar (`DecisionDialog`) lo redefinen, y también acaban
+        en `dismiss`."""
+        self.dismiss()
+
+    # ---- irse -------------------------------------------------------------
+    # No se tapa `destroy` (es de tkinter: ver tests/test_tk_collisions.py).
+    # En su lugar, todo lo que quita una ventana pasa por `dismiss`.
+    def on_leave(self, hook: Callable[[], None]) -> None:
+        """`hook()` se ejecutará una sola vez, justo antes de que la
+        ventana desaparezca, se vaya por donde se vaya: «Cerrar», la X,
+        al terminar su trabajo o al cerrarse la aplicación. Así lo
+        escrito en ella (un token nuevo) no se pierde según el botón con
+        el que se cerró."""
+        self._leave_hooks.append(hook)
+
+    def run_leave_hooks(self) -> None:
+        """Ejecuta (una vez) lo apuntado con `on_leave`. Lo usa `dismiss`
+        y, al cerrarse la aplicación, la ventana principal."""
+        pendientes, self._leave_hooks = self._leave_hooks, []
+        for hook in pendientes:
+            try:
+                hook()
+            except Exception:                               # noqa: BLE001
+                # Irse no puede fallar por esto (puede estar cerrándose la
+                # aplicación entera, sin consola a la que contarlo). Cada
+                # aviso de cierre maneja sus propios fallos.
+                pass
+
+    def dismiss(self) -> None:
+        """Quita la ventana, después de lo apuntado con `on_leave`."""
+        self.run_leave_hooks()
         self.destroy()
 
     def scrolling_layout(self, title, subtitle=""):
@@ -84,7 +128,7 @@ class BaseDialog(ctk.CTkToplevel):
                          justify="left", wraplength=ancho
                          ).pack(anchor="w", padx=22, pady=(2, 8))
         footer = ctk.CTkFrame(self, fg_color="transparent")
-        footer.pack(side="bottom", fill="x", padx=22, pady=(6, 14))
+        footer.pack(side="bottom", fill="x", padx=FOOTER_PADX, pady=(6, 14))
         body = scrollable(self)
         body.pack(fill="both", expand=True, padx=(10, 6))
         self.body = body
@@ -123,7 +167,9 @@ class DecisionDialog(BaseDialog):
         try:
             self.on_done(result)
         finally:
-            self.destroy()
+            # Como todas: lo apuntado con `on_leave` se hace también al
+            # contestar, no solo al cerrar con la X.
+            self.dismiss()
 
 
 class WorkerDialog(BaseDialog):

@@ -7,6 +7,7 @@ import customtkinter as ctk
 
 from ...core.github import enable_pages
 from ..base import WorkerDialog
+from ..token_field import TokenKeeper
 from ..theme import BLUE, GREEN_T, MUTED, RED, TEXT
 from ..widgets import button, entry, hint, panel, segmented
 
@@ -38,6 +39,8 @@ class PagesDialog(WorkerDialog):
         self.e_token.grid(row=0, column=0, sticky="ew", padx=(0, 8))
         button(rowt, f, "👁", lambda: self.toggle_token(self.e_token),
                width=42).grid(row=0, column=1)
+        self.token = TokenKeeper(self, self.e_token, note_parent=c1,
+                                 note_after=rowt)
         hint(c1, f, "El mismo token del botón «➕» (permiso «repo»). Se usa "
                     "solo para activar Pages.", pady=(6, 12))
 
@@ -77,10 +80,6 @@ class PagesDialog(WorkerDialog):
         self.btn_visit.grid(row=0, column=1, padx=(0, 10))
         button(rowb, f, "Cerrar", self.close, kind="ghost", width=90,
                height=42).grid(row=0, column=2)
-
-        saved = app.saved_token()
-        if saved:
-            self.e_token.insert(0, saved)
 
     # ------------------------------------------------------------------
     def _visit(self):

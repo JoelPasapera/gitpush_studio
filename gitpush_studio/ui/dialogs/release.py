@@ -9,6 +9,7 @@ import customtkinter as ctk
 from ...core import release
 from ...core.fs import normalize_path
 from ..base import WorkerDialog
+from ..token_field import TokenKeeper
 from ..theme import BG, BLUE, BORDER, GREEN_T, MUTED, RED, TEXT
 from ..widgets import button, checkbox, entry, hint, panel, scrollable
 
@@ -47,6 +48,8 @@ class ReleaseDialog(WorkerDialog):
         self.e_token.grid(row=0, column=0, sticky="ew", padx=(0, 8))
         button(rowt, f, "👁", lambda: self.toggle_token(self.e_token),
                width=42).grid(row=0, column=1)
+        self.token = TokenKeeper(self, self.e_token, note_parent=c1,
+                                 note_after=rowt)
         hint(c1, f, "El mismo token del botón «➕» (permiso «repo»).",
              pady=(6, 12))
 
@@ -97,9 +100,6 @@ class ReleaseDialog(WorkerDialog):
         self.folder = normalize_path(app.e_folder.get())
         self.url = app.e_url.get().strip()
         self.branch = app.e_branch.get().strip() or "main"
-        saved = app.saved_token()
-        if saved:
-            self.e_token.insert(0, saved)
         if self.folder and Path(self.folder).is_dir():
             self.run_in_thread(lambda: self.post(
                 "suggest", release.suggest_tag(self.folder)))

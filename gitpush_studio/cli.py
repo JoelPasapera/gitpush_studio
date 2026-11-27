@@ -7,6 +7,7 @@
     python -m gitpush_studio.cli scan RUTA [--ignore PATRÓN …]
     python -m gitpush_studio.cli pack RUTA [-o SALIDA.txt] [--for-ai] [--redact] [--changes archivos|diferencias] [--split-tokens N]
     python -m gitpush_studio.cli apply-txt RUTA CAMBIOS.txt [--diff] [--dry-run] [--yes]
+    python -m gitpush_studio.cli apply-zip RUTA VERSION.zip [--diff] [--dry-run] [--yes] [--delete ARCHIVO …] [--ignore PATRÓN …]
     python -m gitpush_studio.cli analyze RUTA [--html SALIDA.html] [--json SALIDA.json]
     python -m gitpush_studio.cli scan-history RUTA
     python -m gitpush_studio.cli issues-txt USUARIO/REPO [-o SALIDA.txt] [--mentions] [--no-commits] [--redact] [--utc] [--workers N] [--no-graphql]
@@ -38,6 +39,8 @@ from . import APP_NAME, APP_VERSION
 from .core import diff, history, licenses, release, remotes, sync
 from .core.apply_txt import (STATUS_MODIFIED, STATUS_NEW, apply_plan,
                              describe, plan_apply)
+from .core import apply_zip as zips
+from .core.zipproject import readme_text, suggested_message
 from .core.analytics import analyze_project, summary_lines
 from .core.batch import BatchEntry, plan_batch, suggest_for_folder
 from .core.config import load_config, saved_token
@@ -415,6 +418,91 @@ def cmd_apply_txt(a):
     return 1 if result.failed else 0
 
 
+def _zip_plan_lines(plan, show_diff):
+    """Lo que dice la revisión de un zip, como líneas para la terminal.
+    Lo que no cambia solo se cuenta: un proyecto trae cientos."""
+    lineas = ["ℹ " + nota for nota in plan.notes]
+    iguales = 0
+    for change in plan.changes:
+        if change.status == zips.STATUS_SAME:
+            iguales += 1
+            continue
+        lineas.append(zips.describe(change))
+        lineas.extend(f"    ⚠ {aviso}" for aviso in change.warnings)
+        if not (show_diff and change.writable):
+            continue
+        viejas, nuevas, nota = zips.diff_lines(plan, change)
+        if nota:
+            lineas.append(f"    {nota}")
+            continue
+        texto = diff.unified_diff(viejas, nuevas, "a/" + change.path,
+                                  "b/" + change.path)
+        lineas.extend(texto.splitlines())
+    if iguales:
+        lineas.append(f"= {iguales} archivo(s) iguales (no se tocan)")
+    return lineas
+
+
+def cmd_apply_zip(a):
+    """Aplica a la carpeta un zip con la versión nueva del proyecto: lo que
+    cambia y lo nuevo; lo que no viene en el zip solo se borra si se pide
+    con --delete, archivo a archivo."""
+    try:
+        return _run_apply_zip(a)
+    except StepError as error:
+        print(f"✖ {error}", file=sys.stderr)
+        return 2
+
+
+def _run_apply_zip(a):
+    plan = zips.plan_zip(a.zip, a.folder, a.ignore or [])
+    for linea in _zip_plan_lines(plan, a.diff):
+        print(linea)
+    mensaje = suggested_message(plan.listing.name,
+                                readme_text(plan.listing, plan.root))
+    if mensaje:
+        print(f"Mensaje para publicar: «{mensaje}»")
+    borrar = list(a.delete or [])
+    no_se_puede = [ruta for ruta in borrar
+                   if plan.find(ruta) is None or
+                   not plan.find(ruta).deletable]
+    if no_se_puede:
+        print("✖ No borro " + ", ".join(f"«{ruta}»" for ruta in no_se_puede)
+              + ": solo se borran archivos del proyecto que no vienen en "
+                "el zip. No se ha tocado nada.", file=sys.stderr)
+        return 2
+    escribir = plan.default_selection()
+    if not escribir and not borrar:
+        print("Nada que aplicar.")
+        return 0
+    if a.dry_run:
+        print(f"(--dry-run) Se escribirían {len(escribir)} archivo(s) y se "
+              f"borrarían {len(borrar)}; no se ha tocado nada.")
+        return 0
+    if not a.yes:
+        aviso = "⚠ Ningún archivo del zip está ya en esa carpeta. " \
+            if plan.foreign else ""
+        ans = input(f"{aviso}¿Escribir {len(escribir)} y borrar "
+                    f"{len(borrar)} archivo(s)? Antes se guarda una copia "
+                    "exacta. [s/N]: ")
+        if not ans.strip().lower().startswith("s"):
+            print("No se ha tocado nada.")
+            return 1
+    identity = (a.user, a.email) if a.user and a.email else None
+    result = zips.apply_zip(plan, escribir, borrar, identity=identity,
+                            log=lambda text, tag="dim": print(text))
+    print(f"✔ {len(result.written)} modificado(s), {len(result.created)} "
+          f"nuevo(s), {len(result.deleted)} borrado(s).")
+    for ruta in result.kept:
+        print(f"⚠ {ruta}: no se borró (cambió después de la copia)")
+    for ruta, por_que in result.failed:
+        print(f"✖ {ruta}: {por_que}", file=sys.stderr)
+    if result.deletions_skipped:
+        print("⚠ No se borró nada porque falló alguna escritura.",
+              file=sys.stderr)
+    return 1 if result.failed else 0
+
+
 def cmd_scan_history(a):
     """Secretos en todo el historial (lo que ya se publicó alguna vez)."""
     from .core.history_scan import report_lines, scan_history
@@ -786,6 +874,26 @@ def build_parser():
     ap.add_argument("--user", help="identidad para el commit del respaldo")
     ap.add_argument("--email")
     ap.set_defaults(fn=cmd_apply_txt)
+
+    az = sub.add_parser("apply-zip", help="aplicar a la carpeta un zip con "
+                        "la versión nueva del proyecto")
+    az.add_argument("folder")
+    az.add_argument("zip", help="el zip con la versión nueva")
+    az.add_argument("--diff", action="store_true",
+                    help="enseñar las diferencias de cada archivo")
+    az.add_argument("--dry-run", action="store_true",
+                    help="solo enseñar lo que cambiaría")
+    az.add_argument("--delete", action="append", metavar="ARCHIVO",
+                    help="borrar también este archivo que ya no viene en el "
+                         "zip (uno por cada --delete)")
+    az.add_argument("--ignore", action="append", metavar="PATRÓN",
+                    help="dejar fuera también esto (como el cuadro de "
+                         "ignorar)")
+    az.add_argument("--yes", "-y", action="store_true",
+                    help="no preguntar")
+    az.add_argument("--user", help="identidad para el commit del respaldo")
+    az.add_argument("--email")
+    az.set_defaults(fn=cmd_apply_zip)
 
     an = sub.add_parser("analyze", help="analíticas del proyecto: lenguajes, "
                                         "líneas, duplicados, historial")

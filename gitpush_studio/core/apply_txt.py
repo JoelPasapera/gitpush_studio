@@ -743,9 +743,10 @@ def _copy_backup(plan: ApplyPlan, chosen: Sequence[FileChange],
     return str(destination)
 
 
-def _make_parents(folder: Path, target: Path) -> None:
+def make_parents(folder: Path, target: Path) -> None:
     """Crea las carpetas que falten hasta `target`, comprobando que
-    ninguna de las que ya existen se ha convertido en un enlace."""
+    ninguna de las que ya existen se ha convertido en un enlace (la usa
+    también `apply_zip` para los archivos nuevos)."""
     relative = target.parent.relative_to(folder)
     current = folder
     for part in relative.parts:
@@ -806,7 +807,7 @@ def apply_plan(plan: ApplyPlan, selected: Iterable[str], git=None,
                 write_bytes(change.target, change.data)
                 result.written.append(change.path)
             else:
-                _make_parents(plan.folder, change.target)
+                make_parents(plan.folder, change.target)
                 create_exclusive(change.target, change.data)
                 result.created.append(change.path)
         except FileExistsError:

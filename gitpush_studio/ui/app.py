@@ -50,6 +50,7 @@ SIDEBAR_TOOLS = (
     ("⬇⬇ Clonar perfil completo…", "open_bulk"),
     ("📄  Consolidar a TXT…", "open_consolidate"),
     ("📥  Aplicar TXT…", "open_apply_txt"),
+    ("📦  Aplicar zip…", "open_apply_zip"),
     ("🗂  Issues y PR a TXT…", "open_issues_txt"),
     ("📊  Analizar proyecto…", "open_analytics"),
     ("🕵  Revisar historial…", "open_history_scan"),
@@ -309,16 +310,31 @@ class GitPushStudio(FormMixin, ProfilesMixin, DialogsMixin, PublishingMixin,
             pass
         self.after(POLL_MS, self._poll_queue)
 
-    def _on_close(self):
+    def _on_close(self) -> None:
+        """La X de la ventana principal: guarda el estado, deja que cada
+        herramienta abierta haga lo suyo al irse y cierra la aplicación
+        (preguntando antes si hay una publicación en marcha)."""
         if self.controller.running and not messagebox.askyesno(
                 APP_NAME, "Hay una publicación en marcha. ¿Cerrar de todas "
                           "formas?"):
             return
         self.config_data["last_state"] = self.collect_state()
         self.save_config()
+        self._leave_open_dialogs()
         self._stop_watching()
         self.shell.uninstall()
         self.destroy()
+
+    def _leave_open_dialogs(self) -> None:
+        """Lo que cada herramienta abierta tiene que hacer al irse (como
+        guardar un token nuevo escrito en ella), antes de que la ventana
+        principal se las lleve por delante."""
+        for dlg in list(self._dialogs.values()):
+            try:
+                if dlg is not None and dlg.winfo_exists():
+                    dlg.run_leave_hooks()
+            except Exception:                               # noqa: BLE001
+                pass            # cerrar la aplicación no puede fallar
 
 
 def main():

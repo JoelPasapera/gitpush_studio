@@ -3,6 +3,7 @@
 
 from .analytics import AnalyticsDialog
 from .apply_txt import ApplyTxtDialog
+from .apply_zip import ApplyZipDialog
 from .batch import BatchPublishDialog
 from .branches import BranchDialog
 from .bulk_clone import BulkCloneDialog
@@ -20,7 +21,8 @@ from .review import ReviewDialog
 from .sync import SyncDialog
 from .why import WhyDialog
 
-__all__ = ["AnalyticsDialog", "ApplyTxtDialog", "BatchPublishDialog", "BranchDialog",
+__all__ = ["AnalyticsDialog", "ApplyTxtDialog", "ApplyZipDialog",
+           "BatchPublishDialog", "BranchDialog",
            "BulkCloneDialog", "CloneDialog", "ConsolidateDialog",
            "CreateRepoDialog", "HistoryDialog", "HistoryScanDialog",
            "IssuesTxtDialog",

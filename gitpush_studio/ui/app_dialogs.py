@@ -11,7 +11,8 @@ from tkinter import messagebox
 from .. import APP_NAME
 from ..core.desktop import open_path
 from ..core.urls import parse_owner_repo, repo_web_url
-from .dialogs import (AnalyticsDialog, ApplyTxtDialog, BatchPublishDialog,
+from .dialogs import (AnalyticsDialog, ApplyTxtDialog, ApplyZipDialog,
+                      BatchPublishDialog,
                       BranchDialog, BulkCloneDialog, CloneDialog,
                       ConsolidateDialog, CreateRepoDialog, HistoryDialog,
                       HistoryScanDialog, IssuesTxtDialog, PagesDialog,
@@ -51,6 +52,14 @@ class DialogsMixin:
 
     def open_apply_txt(self):
         self._singleton("apply_txt", lambda: ApplyTxtDialog(self))
+
+    def open_apply_zip(self, zip_path=None):
+        """«Aplicar zip»; con `zip_path` (un zip soltado en la ventana),
+        ya con ese zip: busca su carpeta y lo revisa."""
+        self._singleton("apply_zip", lambda: ApplyZipDialog(self))
+        dialog = self._dialogs.get("apply_zip")
+        if zip_path and dialog is not None and dialog.winfo_exists():
+            dialog.use_zip(zip_path)
 
     def open_issues_txt(self):
         self._singleton("issues_txt", lambda: IssuesTxtDialog(self))

@@ -19,6 +19,7 @@ from ..core.publish import PublishJob
 from ..core.scan import scan_project, stats_lines
 from .dialogs import ReviewDialog
 from .jobs import first_line
+from .widgets import set_text
 
 
 class PublishingMixin:
@@ -144,6 +145,30 @@ class PublishingMixin:
         self._begin_work("⏳  Publicando…")
         self.controller.start([job], lambda results: self._publish_finished(
             results[0], auto))
+
+    def publish_applied_zip(self, folder: str, message: str) -> None:
+        """«🚀 Publicar ahora» después de aplicar un zip: publica esa
+        carpeta como cualquier otra vez (vista previa, revisión de
+        seguridad, repositorio equivocado…), con el mensaje de la versión.
+
+        Si la carpeta no es la del formulario, se carga su perfil; si no
+        tiene, se pone la carpeta en el formulario (y lo que falte, como
+        la URL, lo pedirá la validación de siempre).
+        """
+        if folder_key(self.e_folder.get()) != folder_key(folder):
+            perfil = self.profile_for_folder(folder)
+            if perfil:
+                self.select_profile(perfil)
+            else:
+                set_text(self.e_folder, folder)
+                self.folder_changed()
+        if message:
+            set_text(self.e_msg, message)
+            if self.v_auto_msg.get():
+                self.log("ℹ Tienes activado «Describir los cambios "
+                         "automáticamente»: el commit llevará esa "
+                         f"descripción en vez de «{message}».", "dim")
+        self.start_publish()
 
     def _publish_finished(self, r, auto):
         self._end_work()

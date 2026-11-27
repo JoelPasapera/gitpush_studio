@@ -10,6 +10,7 @@ import customtkinter as ctk
 
 from ...core.github import create_repo
 from ..base import WorkerDialog
+from ..token_field import TokenKeeper
 from ..theme import MUTED, PANEL, RED, TEXT
 from ..widgets import (button, checkbox, entry, hint, panel, scrollable,
                        segmented, separator)
@@ -58,8 +59,12 @@ class CreateRepoDialog(WorkerDialog):
         self.e_token.grid(row=0, column=0, sticky="ew", padx=(0, 8))
         button(rowt, f, "👁", lambda: self.toggle_token(self.e_token),
                width=42).grid(row=0, column=1)
-        saved = app.saved_token()
-        self.v_remember = ctk.BooleanVar(value=bool(saved))
+        # Marcada de entrada: un token nuevo se guarda, como en las demás
+        # ventanas. Desmarcarla es la forma de no dejarlo en este equipo.
+        self.v_remember = ctk.BooleanVar(value=True)
+        self.token = TokenKeeper(
+            self, self.e_token, note_parent=c1, note_after=rowt,
+            remember=lambda: bool(self.v_remember.get()))
         checkbox(c1, f, "Recordar el token en este equipo", self.v_remember
                  ).pack(anchor="w", padx=16, pady=(8, 0))
         hint(c1, f, "Créalo en github.com → Settings → Developer settings → "
@@ -83,8 +88,6 @@ class CreateRepoDialog(WorkerDialog):
             sug = re.sub(r"[^A-Za-z0-9._-]+", "-", Path(base).name).strip("-.")
             if sug:
                 self.e_name.insert(0, sug)
-        if saved:
-            self.e_token.insert(0, saved)
 
         footer = ctk.CTkFrame(self, fg_color=PANEL, corner_radius=0)
         footer.grid(row=2, column=0, sticky="ew")
@@ -146,4 +149,4 @@ class CreateRepoDialog(WorkerDialog):
             self.app.log(f"✔ Repositorio creado: {html}", "ok")
         self.app.log("  URL lista. Ahora pulsa «Publicar en GitHub».", "dim")
         self.app.set_status("●  Repositorio listo", "ok")
-        self.destroy()
+        self.dismiss()

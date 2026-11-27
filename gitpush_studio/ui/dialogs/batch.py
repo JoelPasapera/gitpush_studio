@@ -34,6 +34,7 @@ from ...core.batch_ignore import (KEPT_KEY, describe_candidates,
                                   plan_ignores, remember_kept)
 from ...core.fs import folder_key, normalize_path
 from ..base import WorkerDialog
+from ..token_field import TokenKeeper
 from ..theme import (AMBER, BG, BORDER, GREEN_T, MUTED, PANEL, PANEL2, RED,
                      TEXT)
 from ..widgets import (button, checkbox, entry, hint, option_menu, panel,
@@ -236,6 +237,11 @@ class BatchPublishDialog(WorkerDialog):
         self.e_token.grid(row=0, column=3, sticky="ew", padx=(8, 8))
         button(rowu, f, "👁", lambda: self.toggle_token(self.e_token),
                width=42).grid(row=0, column=4)
+        # Relleno con el token con el que se conecta la aplicación (vacío
+        # si en Opciones se eligió no usarlo). Uno nuevo se guarda.
+        self.token = TokenKeeper(self, self.e_token, note_parent=c1,
+                                 note_after=rowu,
+                                 prefill=app.connection_token())
 
         rowc = ctk.CTkFrame(c1, fg_color="transparent")
         rowc.pack(fill="x", padx=16, pady=(10, 0))
@@ -342,9 +348,6 @@ class BatchPublishDialog(WorkerDialog):
     def _load_defaults(self):
         app = self.app
         saved = app.config_data.get("batch") or {}
-        token = app.connection_token()
-        if token:
-            self.e_token.insert(0, token)
         owner = saved.get("owner") or app.guess_owner()
         if owner:
             self.e_owner.insert(0, owner)
@@ -794,4 +797,4 @@ class BatchPublishDialog(WorkerDialog):
             self._reset("La publicación no arrancó. Revisa la consola de "
                         "la aplicación; tus proyectos siguen aquí.", AMBER)
             return
-        self.destroy()
+        self.dismiss()

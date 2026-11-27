@@ -11,17 +11,22 @@ import customtkinter as ctk
 
 from .. import APP_NAME
 from ..core import config as cfg
+from ..core.fs import folder_key
 from .theme import BORDER, GREEN, GREEN_H, MUTED, PANEL2
 from .widgets import button
 
 
 class ProfilesMixin:
 
-    def save_config(self):
+    def save_config(self) -> bool:
+        """Escribe la configuración. Devuelve True si quedó guardada (si
+        no, lo dice en la consola y devuelve False)."""
         try:
             cfg.save_config(self.config_data)
         except OSError as exc:
             self.log(f"⚠ No se pudo guardar la configuración: {exc}", "warn")
+            return False
+        return True
 
     @property
     def profiles(self):
@@ -82,6 +87,19 @@ class ProfilesMixin:
             self.log(f"Perfil «{name}» cargado.", "dim")
         self.refresh_profile_list()
 
+    def profile_for_folder(self, folder: str) -> str:
+        """El nombre del perfil que publica esa carpeta ("" si ninguno).
+        Si hay varios, el primero por orden alfabético."""
+        clave = folder_key(folder)
+        if not clave:
+            return ""
+        for nombre in sorted(self.profiles):
+            perfil = self.profiles[nombre]
+            if isinstance(perfil, dict) and \
+                    folder_key(perfil.get("folder", "")) == clave:
+                return nombre
+        return ""
+
     def save_profile(self):
         dialog = ctk.CTkInputDialog(title="Guardar perfil",
                                     text="Nombre del perfil (ej. mi-web):")
@@ -122,9 +140,12 @@ class ProfilesMixin:
             else state.get("use_token", True)
         return self.saved_token() if use else ""
 
-    def store_token(self, token, remember):
+    def store_token(self, token: str, remember: bool) -> bool:
+        """Guarda `token` (o, con `remember` falso, olvida el guardado).
+        Devuelve True si quedó escrito en este equipo."""
         plain = cfg.store_token(self.config_data, token, remember)
-        self.save_config()
+        guardado = self.save_config()
         if plain:
             self.log("⚠ En este equipo no hay llavero disponible: el token "
                      "queda solo codificado en ~/.gitpush_studio.", "warn")
+        return guardado

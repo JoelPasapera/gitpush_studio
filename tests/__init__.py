@@ -92,3 +92,21 @@ MODE = os.environ.get(MODE_VARIABLE, "").strip().lower() or MODE_CLEAN
 GIT_HOME = isolate_git(MODE, os.environ)
 if GIT_HOME:
     atexit.register(shutil.rmtree, GIT_HOME, True)
+
+
+# ------------------------------------------------------------------ #
+#  El llavero del sistema                                             #
+# ------------------------------------------------------------------ #
+# En macOS y Linux el token se guarda en el llavero del sistema, bajo un
+# nombre fijo. Una prueba que guarda un token (por ejemplo, «el token
+# nuevo que escribes se guarda») escribiría en ESA entrada y dejaría al
+# que ejecuta las pruebas con un token falso en lugar del suyo. Aquí se
+# le da a la aplicación un nombre propio de esta ejecución y se borra al
+# terminar. (En Windows el token va cifrado dentro de la configuración,
+# que las pruebas ya apartan a una carpeta temporal.)
+from gitpush_studio.core import secrets as _secrets  # noqa: E402
+
+REAL_KEYCHAIN_SERVICE = _secrets.SERVICE
+_secrets.SERVICE = f"{REAL_KEYCHAIN_SERVICE} (pruebas {os.getpid()})"
+if os.name != "nt":
+    atexit.register(_secrets._keychain_delete)

@@ -648,5 +648,77 @@
   "cambiado": "True",
   "motivo": "Es el valor inicial de un dato que el bucle asigna siempre antes de que se lea: si el TXT trae alguna línea, esa línea o es igual o es nueva (y en los dos casos se asigna); si no trae ninguna, no se llega a reescribir el archivo.",
   "ocurrencia": 1
+ },
+ {
+  "archivo": "gitpush_studio/core/apply_zip.py",
+  "funcion": "_choose_root",
+  "operador": "sin la orden",
+  "original": "return \"\"",
+  "cambiado": "pass",
+  "motivo": "Sin carpeta raíz en el zip, seguir adelante compara las rutas consigo mismas (sin quitarles nada) y las dos ramas del final devuelven la misma carpeta vacía."
+ },
+ {
+  "archivo": "gitpush_studio/core/apply_zip.py",
+  "funcion": "eol_twins",
+  "operador": "constante",
+  "original": "True",
+  "cambiado": "False",
+  "motivo": "«strict» solo cambia el veredicto de detect sobre UTF-16 (texto o binario); eol_twins solo acepta «utf-8», que detect da igual con o sin esa opción."
+ },
+ {
+  "archivo": "gitpush_studio/core/apply_zip.py",
+  "funcion": "_git_ignored",
+  "operador": "sin la orden",
+  "original": "return set()",
+  "cambiado": "pass",
+  "motivo": "Sin rutas que preguntar, git check-ignore contesta «ninguna» (sale con 1) y el conjunto queda vacío igual: solo se ahorra lanzar git."
+ },
+ {
+  "archivo": "gitpush_studio/core/apply_zip.py",
+  "funcion": "_ignored_by_files",
+  "operador": "sin la orden",
+  "original": "continue",
+  "cambiado": "pass",
+  "motivo": "Una carpeta sin reglas da un IgnoreMatcher vacío, que no ignora nada: seguir es lo mismo que saltarla."
+ },
+ {
+  "archivo": "gitpush_studio/core/apply_zip.py",
+  "funcion": "_unpublished",
+  "operador": "sin la orden",
+  "original": "continue",
+  "cambiado": "pass",
+  "motivo": "Lo único más corto que «XY ruta» en la salida de git status es el trozo vacío tras el último NUL; sin el salto se apunta la ruta «», que ningún archivo tiene."
+ },
+ {
+  "archivo": "gitpush_studio/core/apply_zip.py",
+  "funcion": "_signature",
+  "operador": "sin la orden",
+  "original": "return None",
+  "cambiado": "pass",
+  "motivo": "Sin el «return None» la función acaba ahí mismo y devuelve None igualmente."
+ },
+ {
+  "archivo": "gitpush_studio/core/apply_zip.py",
+  "funcion": "_verify_unchanged",
+  "operador": "y ↔ o",
+  "original": "problema or target != change.target",
+  "cambiado": "(problema) and (target != change.target)",
+  "motivo": "Con un problema, el destino que da resolve_target es None y difiere del guardado (las dos versiones dan «cambió»); sin problema es siempre carpeta + partes, el mismo que se guardó al revisar (las dos dan «no cambió»)."
+ },
+ {
+  "archivo": "gitpush_studio/core/apply_zip.py",
+  "funcion": "_copy_backup",
+  "operador": "sin la orden",
+  "original": "destination.mkdir(parents=True)",
+  "cambiado": "pass",
+  "motivo": "La carpeta de la copia la crea igualmente la primera copia (se llama con al menos un archivo, y antes de copiarlo se crean sus carpetas con parents=True)."
+ },
+ {
+  "archivo": "gitpush_studio/core/zipsource.py",
+  "funcion": "_mark_file_and_folder",
+  "operador": "sin la orden",
+  "original": "continue",
+  "cambiado": "pass",
+  "motivo": "Una entrada sin ruta da una sola parte («») y el bucle de carpetas no da ninguna vuelta: saltarla o no es lo mismo."
  }
 ]

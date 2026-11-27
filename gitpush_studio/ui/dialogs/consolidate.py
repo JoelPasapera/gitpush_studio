@@ -38,6 +38,12 @@ SPLIT_CHOICES = (("No dividir", 0), ("32.000 tokens", 32000),
                  ("128.000 tokens", 128000), ("200.000 tokens", 200000),
                  ("1.000.000 tokens", 1000000))
 
+# La fila de botones del pie: el hueco que deja cada botón con el de su
+# derecha y lo mínimo que necesita «Generar TXT» (el único sin ancho fijo,
+# que se queda con lo que sobra) para que su texto se lea entero.
+BUTTON_GAP = 10
+GENERATE_MIN_WIDTH = 140
+
 
 def _num(n):
     return f"{n:,}".replace(",", ".")
@@ -50,7 +56,9 @@ def _inside(out, proj):
 
 class ConsolidateDialog(WorkerDialog):
     TITLE = "Consolidar proyecto a TXT"
-    SIZE = (760, 720)
+    # Ancha lo justo para que la fila de seis botones del pie quepa entera
+    # sin recortar «Generar TXT», el único que se estira.
+    SIZE = (840, 720)
     MIN_SIZE = (640, 420)
 
     def __init__(self, app):
@@ -136,30 +144,31 @@ class ConsolidateDialog(WorkerDialog):
         rowb = ctk.CTkFrame(footer, fg_color="transparent")
         rowb.pack(fill="x", pady=(6, 0))
         rowb.grid_columnconfigure(0, weight=1)
+        hueco = (0, BUTTON_GAP)
         self.btn_go = button(rowb, f, "Generar TXT", self._generate,
                              kind="primary", height=42)
-        self.btn_go.grid(row=0, column=0, sticky="ew", padx=(0, 10))
+        self.btn_go.grid(row=0, column=0, sticky="ew", padx=hueco)
         # Un botón aparte (no el mismo «Generar» convertido): un doble
         # clic sobre «Generar» no puede detener lo que acaba de empezar.
         self.btn_stop = button(rowb, f, "Detener", self._stop, kind="ghost",
                                width=96, height=42, text_color=AMBER,
                                state="disabled")
-        self.btn_stop.grid(row=0, column=1, padx=(0, 10))
+        self.btn_stop.grid(row=0, column=1, padx=hueco)
         self.btn_open = button(rowb, f, "Abrir TXT",
                                lambda: open_path(self.out_path),
                                kind="ghost", width=110, height=42,
                                text_color=BLUE, state="disabled")
-        self.btn_open.grid(row=0, column=2, padx=(0, 10))
+        self.btn_open.grid(row=0, column=2, padx=hueco)
         # La carpeta donde quedó, con el TXT ya seleccionado (como «Abrir
         # ubicación del archivo» del Explorador).
         self.btn_reveal = button(rowb, f, "📂  Abrir ubicación", self._reveal,
                                  kind="ghost", width=150, height=42,
                                  text_color=BLUE, state="disabled")
-        self.btn_reveal.grid(row=0, column=3, padx=(0, 10))
+        self.btn_reveal.grid(row=0, column=3, padx=hueco)
         self.btn_copy = button(rowb, f, "📋 Copiar", self._copy,
                                kind="ghost", width=120, height=42,
                                text_color=BLUE, state="disabled")
-        self.btn_copy.grid(row=0, column=4, padx=(0, 10))
+        self.btn_copy.grid(row=0, column=4, padx=hueco)
         button(rowb, f, "Cerrar", self.close, kind="ghost", width=90,
                height=42).grid(row=0, column=5)
 

@@ -50,6 +50,13 @@ GROUPS = {
     },
 }
 
+# Dónde empieza el texto de una casilla del pie, contado desde el borde de
+# la ventana: el margen (22), el cuadradito (18) y el hueco hasta el texto
+# (6). Ahí se alinea la nota que la explica.
+CHECKBOX_TEXT_INDENT = 22 + 18 + 6
+# Ancho máximo de esa nota antes de partirse en otra línea (en píxeles).
+NOTE_WRAP = 620
+
 
 class _Group:
     """Un grupo de la lista, con su selección.
@@ -214,17 +221,22 @@ class PreviewDialog(DecisionDialog):
         separator(foot).pack(fill="x", side="top")
         self.v_restore = ctk.BooleanVar(value=True)
         self.v_ignore = ctk.BooleanVar(value=True)
+        # Cada casilla lleva una frase corta y, debajo, su explicación en
+        # una nota que se parte en líneas: el texto de una casilla no se
+        # parte solo y, largo, se cortaba por el borde de la ventana.
         if deleted:
             checkbox(foot, f, "Los que mantengo, cópialos también de vuelta a "
-                              "mi carpeta (si no, la próxima publicación "
-                              "volverá a preguntar)", self.v_restore
+                              "mi carpeta", self.v_restore
                      ).pack(anchor="w", pady=(10, 0), **pad)
+            self._checkbox_note(foot, "Si no, la próxima publicación volverá "
+                                      "a preguntar por ellos.")
         if added:
             checkbox(foot, f, "Los que no suba, déjalos fuera también en "
-                              "adelante, sin escribirlos en el .gitignore "
-                              "(siguen en tu carpeta y pasan al cuadro de "
-                              "ignorar)", self.v_ignore
+                              "adelante", self.v_ignore
                      ).pack(anchor="w", pady=(8, 0), **pad)
+            self._checkbox_note(foot, "Siguen en tu carpeta y pasan al cuadro "
+                                      "de ignorar, sin escribirse en el "
+                                      ".gitignore.")
         nota = ("Nada se ha subido todavía. Si cancelas, tu carpeta se "
                 "queda como está.")
         if modified:
@@ -246,6 +258,16 @@ class PreviewDialog(DecisionDialog):
         button(row, f, "Cancelar", lambda: self.finish(False), kind="ghost",
                width=120, height=42).grid(row=0, column=1)
         self.refresh_summary()
+
+    def _checkbox_note(self, parent: ctk.CTkFrame, text: str) -> ctk.CTkLabel:
+        """La explicación de la casilla de encima, en gris y alineada con
+        su texto (no con el cuadradito), partida en tantas líneas como
+        haga falta. Devuelve la etiqueta."""
+        nota = ctk.CTkLabel(parent, text=text, font=self.fonts.small,
+                            text_color=MUTED, justify="left",
+                            wraplength=NOTE_WRAP)
+        nota.pack(anchor="w", padx=(CHECKBOX_TEXT_INDENT, 22))
+        return nota
 
     # ------------------------------------------------------------------
     def excluded(self, kind):

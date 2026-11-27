@@ -61,10 +61,12 @@ class DesktopMixin:
     # ---- soltar rutas en la ventana ---------------------------------------
     def on_paths_dropped(self, paths):
         """Una carpeta soltada pasa a ser la del proyecto; un TXT abre
-        «Aplicar TXT» con él."""
+        «Aplicar TXT» con él, y un zip, «Aplicar zip»."""
         folders = [p for p in paths if Path(p).is_dir()]
         texts = [p for p in paths if Path(p).is_file()
                  and p.lower().endswith(".txt")]
+        zips = [p for p in paths if Path(p).is_file()
+                and p.lower().endswith(".zip")]
         if folders:
             carpeta = normalize_path(folders[0])
             set_text(self.e_folder, carpeta)
@@ -81,8 +83,12 @@ class DesktopMixin:
             if dialog is not None:
                 dialog.use_file(texts[0])
             return
-        self.log("Suelta una carpeta (será la del proyecto) o un TXT con "
-                 "cambios (para aplicarlo).", "warn")
+        if zips:
+            self.open_apply_zip(zips[0])
+            return
+        self.log("Suelta una carpeta (será la del proyecto), un TXT con "
+                 "cambios o el zip de una versión nueva (para aplicarlos).",
+                 "warn")
 
     # ---- bandeja --------------------------------------------------------
     def _tray_on(self):

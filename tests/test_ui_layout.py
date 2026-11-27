@@ -87,6 +87,28 @@ class FixedFooterTests(HeadlessCase):
         self.assertIn(dlg.body, list(_ancestros(dlg.e_proj)))
         dlg.destroy()
 
+    def test_consolidate_button_row_fits_at_the_starting_size(self):
+        """Con el tamaño con el que se abre «Consolidar a TXT», la fila de
+        botones del pie cabe entera: los cinco de ancho fijo, sus huecos
+        y, para «Generar TXT» (el único que se estira), al menos lo que
+        necesita su texto. Con 760 de ancho le quedaban 100 píxeles y se
+        leía recortado."""
+        from gitpush_studio.ui.base import FOOTER_PADX
+        from gitpush_studio.ui.dialogs import consolidate
+        self.app.open_consolidate()
+        dlg = self.app._dialogs["pack"]
+        fila = dlg.btn_go.master._children
+        fijos = [boton for boton in fila if boton is not dlg.btn_go]
+        self.assertEqual(len(fila), 6)
+        self.assertIsNone(dlg.btn_go.cget("width"))
+        anchos = [boton.cget("width") for boton in fijos]
+        self.assertTrue(all(isinstance(ancho, int) for ancho in anchos),
+                        anchos)
+        libre = (dlg.SIZE[0] - 2 * FOOTER_PADX - sum(anchos)
+                 - consolidate.BUTTON_GAP * (len(fila) - 1))
+        self.assertGreaterEqual(libre, consolidate.GENERATE_MIN_WIDTH)
+        dlg.destroy()
+
 
 if __name__ == "__main__":
     unittest.main()

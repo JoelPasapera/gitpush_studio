@@ -15,6 +15,7 @@ from ...core.github import list_user_repos
 from ...core.pack import consolidate_each, consolidate_many
 from ...core.urls import parse_username
 from ..base import WorkerDialog
+from ..token_field import TokenKeeper
 from ..theme import AMBER, BLUE, GREEN_T, MUTED, PANEL, RED, TEXT
 from ..widgets import (browse_folder_into, button, checkbox, default_downloads,
                        entry, hint, option_menu, panel, progress_bar,
@@ -60,6 +61,8 @@ class BulkCloneDialog(WorkerDialog):
         self.e_token.grid(row=0, column=0, sticky="ew", padx=(0, 8))
         button(rowt, f, "👁", lambda: self.toggle_token(self.e_token),
                width=42).grid(row=0, column=1)
+        self.token = TokenKeeper(self, self.e_token, note_parent=c1,
+                                 note_after=rowt)
         hint(c1, f, "El token es opcional: sube el límite de peticiones y, "
                     "si el perfil es el tuyo, incluye también tus "
                     "repositorios privados.", wraplength=540, pady=(6, 12))
@@ -169,9 +172,6 @@ class BulkCloneDialog(WorkerDialog):
         button(rowb, f, "Cerrar", self.close, kind="ghost", width=90,
                height=42).grid(row=0, column=3)
 
-        saved = app.saved_token()
-        if saved:
-            self.e_token.insert(0, saved)
         self.seg_mode.configure(command=self._mode_changed)
         self.seg_exists.configure(command=self._mode_changed)
         self._mode_changed()
@@ -179,7 +179,7 @@ class BulkCloneDialog(WorkerDialog):
     # ------------------------------------------------------------------
     def close(self):
         self.cloner.stop()
-        self.destroy()
+        self.dismiss()
 
     # ------------------------------------------------------------------
     def _mode(self):

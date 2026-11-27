@@ -115,6 +115,40 @@ class PreviewDiffTests(HeadlessCase):
             stack.extend(getattr(widget, "_children", []))
         return seen
 
+    def test_footer_checkboxes_are_short_and_explained_below(self):
+        """Las dos casillas del pie (modo Espejo, con nuevos y borrados)
+        llevan una frase corta: el texto de una casilla no se parte en
+        líneas y, largo, se cortaba por el borde de la ventana. Su
+        explicación va justo debajo, en una nota que sí se parte."""
+        from gitpush_studio.ui.dialogs import PreviewDialog
+        from gitpush_studio.ui.dialogs import preview as preview_mod
+        self.fill_form()
+        self.app.start_publish()
+        self.run_until_idle()
+        write(self.proj, "nuevo.txt", "n\n")
+        (self.proj / "app.js").unlink()
+        self.app.start_publish()
+        tkstub.Scheduler.pump(lambda: isinstance(self.app.controller._dialog,
+                                                 PreviewDialog))
+        dlg = self.app.controller._dialog
+        esperadas = {id(dlg.v_restore): "volverá a preguntar",
+                     id(dlg.v_ignore): "cuadro de ignorar"}
+        casillas = [w for w in self.walk(dlg)
+                    if type(w).__name__ == "CTkCheckBox"
+                    and id(w.cget("variable")) in esperadas]
+        self.assertEqual(len(casillas), 2)
+        for casilla in casillas:
+            self.assertLessEqual(len(casilla.cget("text")), 60,
+                                 casilla.cget("text"))
+            hermanos = casilla.master._children
+            nota = hermanos[hermanos.index(casilla) + 1]
+            self.assertEqual(type(nota).__name__, "CTkLabel")
+            self.assertEqual(nota.cget("wraplength"), preview_mod.NOTE_WRAP)
+            self.assertIn(esperadas[id(casilla.cget("variable"))],
+                          nota.cget("text"))
+        dlg.finish(False)
+        tkstub.Scheduler.pump(lambda: not self.app.controller.running)
+
     def test_each_file_shows_its_lines(self):
         from gitpush_studio.ui.dialogs import PreviewDialog
         self.fill_form()

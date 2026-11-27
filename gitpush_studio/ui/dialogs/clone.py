@@ -10,6 +10,7 @@ from ...core.fs import normalize_path
 from ...core.git import Git, clone_repo
 from ...core.urls import is_remote_url, repo_name_from_url
 from ..base import WorkerDialog
+from ..token_field import TokenKeeper
 from ..theme import BLUE, GREEN_T, MUTED, RED, TEXT
 from ..widgets import (browse_folder_into, button, checkbox, default_downloads,
                        entry, hint, panel)
@@ -40,9 +41,10 @@ class CloneDialog(WorkerDialog):
         self.e_token = entry(c1, f, "Token (solo si el repositorio es privado)",
                              show="•")
         self.e_token.pack(fill="x", padx=16, pady=(8, 12))
-        saved = app.saved_token()
-        if saved:
-            self.e_token.insert(0, saved)
+        # El campo es lo último de la tarjeta (y ya deja su margen
+        # arriba): el aviso lleva el de abajo.
+        self.token = TokenKeeper(self, self.e_token, note_parent=c1,
+                                 note_after=self.e_token, note_pady=(0, 12))
 
         c2 = panel(self, f, "📁  Guardar en", pady=(12, 0))
         rowd = ctk.CTkFrame(c2, fg_color="transparent")

@@ -3706,5 +3706,306 @@
    "-f",
    "tests.test_safety.EmbeddedRepositoriesAreNotPublishedAsBrokenLinks"
   ]
+ },
+ {
+  "file": "gitpush_studio/ui/token_field.py",
+  "old": "        dialog.on_leave(self.keep)\n",
+  "new": "",
+  "desc": "token: uno nuevo se pierde si cierras la ventana antes de que GitHub conteste (lo que pasaba en «Publicar varias carpetas»)",
+  "tests": [
+   "-f",
+   "tests.test_ui_tokens.ANewTokenIsKept"
+  ]
+ },
+ {
+  "file": "gitpush_studio/ui/token_field.py",
+  "old": "        nuevo = ghtoken.to_remember(guardado, token, respuesta)\n",
+  "new": "        nuevo = \"\"\n",
+  "desc": "token: el que GitHub acepta no se guarda; al volver a abrir la ventana aparece el de antes (caducado)",
+  "tests": [
+   "-f",
+   "tests.test_ui_tokens.ANewTokenIsKept"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/ghtoken.py",
+  "old": "    if answer is not None and answer.verdict == REJECTED:\n        return \"\"\n",
+  "new": "",
+  "desc": "token: uno que GitHub rechaza sustituye al guardado que funcionaba",
+  "tests": [
+   "-f",
+   "tests.test_ghtoken.WhatGetsRemembered",
+   "tests.test_ui_tokens.WhatIsNotKept"
+  ]
+ },
+ {
+  "file": "gitpush_studio/ui/token_field.py",
+  "old": "        if not ghtoken.looks_like_token(texto) and not es_el_guardado:\n",
+  "new": "        if False:\n",
+  "desc": "token: una contraseña pegada por error en el campo del token se le manda a GitHub",
+  "tests": [
+   "-f",
+   "tests.test_ui_tokens.WhatIsNotKept"
+  ]
+ },
+ {
+  "file": "gitpush_studio/ui/token_field.py",
+  "old": "        nuevo = ghtoken.to_remember(self.app.saved_token(), texto,\n                                    self._answers.get(texto))\n        if nuevo:\n            self._store(nuevo)\n",
+  "new": "        self._store(texto)\n",
+  "desc": "token: al cerrar se guarda lo que haya en el campo sin mirar: un campo vacío BORRA el token guardado y uno rechazado sustituye al bueno",
+  "tests": [
+   "-f",
+   "tests.test_ui_tokens.WhatIsNotKept"
+  ]
+ },
+ {
+  "file": "gitpush_studio/ui/token_field.py",
+  "old": "        if not self._remember():\n            return\n        try:\n",
+  "new": "        try:\n",
+  "desc": "crear repositorio: con «Recordar el token» desmarcado, el token se guarda igualmente al cerrar",
+  "tests": [
+   "-f",
+   "tests.test_ui_tokens.WhatIsNotKept"
+  ]
+ },
+ {
+  "file": "gitpush_studio/ui/base.py",
+  "old": "                hook()\n",
+  "new": "                pass\n",
+  "desc": "ventanas: lo que hay que hacer al cerrarlas (guardar el token nuevo) no se hace",
+  "tests": [
+   "-f",
+   "tests.test_ui_tokens.ANewTokenIsKept"
+  ]
+ },
+ {
+  "file": "gitpush_studio/ui/token_field.py",
+  "old": "            self._show_note(SAVED_ONE_REJECTED, RED)\n",
+  "new": "            self._hide_note()\n",
+  "desc": "token: el guardado ya caducado no se avisa al abrir (se descubre al publicar, con «el token no es válido»)",
+  "tests": [
+   "-f",
+   "tests.test_ui_tokens.ANewTokenIsKept"
+  ]
+ },
+ {
+  "file": "gitpush_studio/ui/app.py",
+  "old": "        self._leave_open_dialogs()\n",
+  "new": "",
+  "desc": "token: cerrar la aplicación con una ventana abierta pierde el token nuevo escrito en ella",
+  "tests": [
+   "-f",
+   "tests.test_ui_tokens.ANewTokenIsKept"
+  ]
+ },
+ {
+  "file": "gitpush_studio/ui/dialogs/batch.py",
+  "old": "        self.dismiss()\n",
+  "new": "        self.destroy()\n",
+  "desc": "publicar varias carpetas: al arrancar la publicación la ventana se cierra sola sin guardar el token nuevo",
+  "tests": [
+   "-f",
+   "tests.test_ui_tokens.ANewTokenIsKept"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/apply_zip.py",
+  "old": "                if change.deletable and change.path in marcados]\n",
+  "new": "                if change.path in marcados]\n",
+  "desc": "zip: se borra lo que marques aunque venga en el zip o lo ignores (tu .env)",
+  "tests": [
+   "-f",
+   "tests.test_apply_zip.ApplyingInARepository"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/apply_zip.py",
+  "old": "    if exacto is not None:\n        _compare_existing(change, reader, plan)\n",
+  "new": "    if exacto is not None or existe:\n        _compare_existing(change, reader, plan)\n",
+  "desc": "zip: tu .env (ignorado) se pisa con el que trae el zip",
+  "tests": [
+   "-f",
+   "tests.test_apply_zip.WhatTheReviewSays"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/apply_zip.py",
+  "old": "        if change.path in ignorados:\n",
+  "new": "        if False:\n",
+  "desc": "zip: lo nuevo que cae en lo que ignoras (build/, notas/) se crea igualmente",
+  "tests": [
+   "-f",
+   "tests.test_apply_zip.WhatTheReviewSays"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/apply_zip.py",
+  "old": "    if proceso.returncode not in (0, 1):\n",
+  "new": "    if False:\n",
+  "desc": "zip: si git no contesta qué ignoras, se da por hecho que nada",
+  "tests": [
+   "-f",
+   "tests.test_apply_zip.WhatTheReviewSays"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/apply_zip.py",
+  "old": "    partes, problema = split_safe_path(rel)\n    if problema:\n        change.reason = problema\n        return change\n",
+  "new": "    partes, _problema = split_safe_path(rel)\n    partes = rel.split(\"/\")\n",
+  "desc": "zip: una ruta a .git (ganchos que git ejecutaría) que se colara en la lista se escribe",
+  "tests": [
+   "-f",
+   "tests.test_apply_zip.WhatTheReviewSays"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/apply_zip.py",
+  "old": "                if _signature(change.target) != change.signature:\n                    raise StepError(\"cambió mientras se aplicaba\")\n",
+  "new": "                pass\n",
+  "desc": "zip: un archivo que guardas mientras se aplica se pisa",
+  "tests": [
+   "-f",
+   "tests.test_apply_zip.NothingChangesBehindYourBack"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/apply_zip.py",
+  "old": "    if result.failed:\n        result.deletions_skipped = True\n",
+  "new": "    if False:\n        result.deletions_skipped = True\n",
+  "desc": "zip: se borra aunque haya fallado alguna escritura (la carpeta queda a medias)",
+  "tests": [
+   "-f",
+   "tests.test_apply_zip.NothingChangesBehindYourBack"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/apply_zip.py",
+  "old": "        if not rama:\n",
+  "new": "        if False:\n",
+  "desc": "zip: se escribe y se borra sin copia de seguridad si git no la pudo hacer",
+  "tests": [
+   "-f",
+   "tests.test_apply_zip.NothingChangesBehindYourBack"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/apply_zip.py",
+  "old": "        if touched:\n            _backup(",
+  "new": "        if False:\n            _backup(",
+  "desc": "zip: se pisa y se borra sin guardar antes la copia exacta",
+  "tests": [
+   "-f",
+   "tests.test_apply_zip.ApplyingInARepository"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/apply_zip.py",
+  "old": "        borrados, conservados = remove_verified(git or Git(),\n                                                str(plan.folder),\n                                                result.backup, rutas)\n",
+  "new": "        for ruta in rutas:\n            os.unlink(os.path.join(str(plan.folder), ruta))\n        borrados, conservados = rutas, []\n",
+  "desc": "zip: lo marcado se borra sin comprobar que sigue igual que en la copia",
+  "tests": [
+   "-f",
+   "tests.test_apply_zip.NothingChangesBehindYourBack"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/apply_zip.py",
+  "old": "                stat_signature(info) != change.signature or \\\n                not _same_files(change.target, guardado):\n",
+  "new": "                stat_signature(info) != change.signature:\n",
+  "desc": "zip (fuera de git): lo marcado se borra sin compararlo con su copia",
+  "tests": [
+   "-f",
+   "tests.test_apply_zip.OutsideGit"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/apply_zip.py",
+  "old": "    if cambiados:\n        muestra = ",
+  "new": "    if False:\n        muestra = ",
+  "desc": "zip: se escribe aunque la carpeta cambiara entre revisar y aplicar",
+  "tests": [
+   "-f",
+   "tests.test_apply_zip.NothingChangesBehindYourBack"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/apply_zip.py",
+  "old": "        for change in writes:\n            reader.verify(change.entry)\n",
+  "new": "        pass\n",
+  "desc": "zip: un zip dañado a mitad deja la carpeta a medias (no se comprueba entero antes)",
+  "tests": [
+   "-f",
+   "tests.test_apply_zip.NothingChangesBehindYourBack"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/zipsource.py",
+  "old": "    if kind == stat.S_IFLNK:\n",
+  "new": "    if False:\n",
+  "desc": "zip: un enlace simbólico del zip se da por bueno",
+  "tests": [
+   "-f",
+   "tests.test_zipsource"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/zipsource.py",
+  "old": "    if path_problem:\n        return path_problem\n",
+  "new": "    if False:\n        return path_problem\n",
+  "desc": "zip: rutas que se salen de la carpeta o entran en .git se dan por buenas en la lista",
+  "tests": [
+   "-f",
+   "tests.test_zipsource"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/zipsource.py",
+  "old": "        if zip_signature(self.listing.source) != self.listing.signature:\n",
+  "new": "        if False:\n",
+  "desc": "zip: se lee un zip que cambió desde que se revisó",
+  "tests": [
+   "-f",
+   "tests.test_zipsource"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/zipsource.py",
+  "old": "        if repeticiones > 1 and entry.usable:\n",
+  "new": "        if False:\n",
+  "desc": "zip: un archivo que el zip trae dos veces se aplica (no se sabe cuál de los dos)",
+  "tests": [
+   "-f",
+   "tests.test_zipsource"
+  ]
+ },
+ {
+  "file": "gitpush_studio/ui/dialogs/apply_zip.py",
+  "old": "            var = ctk.BooleanVar(value=False)\n            self.delete_checks[change.path] = var\n",
+  "new": "            var = ctk.BooleanVar(value=True)\n            self.delete_checks[change.path] = var\n",
+  "desc": "ventana del zip: lo que no viene en el zip sale marcado para borrar",
+  "tests": [
+   "-f",
+   "tests.test_ui_apply_zip"
+  ]
+ },
+ {
+  "file": "gitpush_studio/ui/dialogs/apply_zip.py",
+  "old": "                self.plan, escribir, borrar), default=\"no\"):\n",
+  "new": "                self.plan, escribir, borrar)):\n",
+  "desc": "ventana del zip: «Sí» va por defecto al confirmar (un Enter aplica y borra)",
+  "tests": [
+   "-f",
+   "tests.test_ui_apply_zip"
+  ]
+ },
+ {
+  "file": "gitpush_studio/cli.py",
+  "old": "    if no_se_puede:\n",
+  "new": "    if False:\n",
+  "desc": "terminal: un --delete que no vale no para nada (se aplica lo demás igualmente)",
+  "tests": [
+   "-f",
+   "tests.test_apply_zip.FromTheCommandLine"
+  ]
  }
 ]
