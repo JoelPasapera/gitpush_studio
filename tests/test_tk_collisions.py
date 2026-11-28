@@ -7,6 +7,11 @@ tkinter llama por dentro con cuatro argumentos: «_bind() takes 3
 positional arguments but 5 were given». El mismo riesgo tenía
 `QueuePanel.update`, que tapaba `Misc.update()`.
 
+Lo mismo pasa con los nombres privados de customtkinter: una lista que
+heredaba de `CTkFrame` y tenía su propio `_draw` (para dibujar sus filas)
+rompía la ventana al abrirla, porque `CTkFrame.__init__` llama a
+`self._draw(no_color_updates=True)`.
+
 Este archivo revisa el código fuente (no hace falta tkinter instalado) y
 falla si alguna clase que herede de un widget define un método o un
 atributo con un nombre reservado. Así el fallo no puede volver por otra
@@ -55,6 +60,43 @@ _getdoubles _getints _grid_configure _gridconvvalue _last_child_ids
 _nametowidget _options _register _report_exception _root _substitute
 _subst_format _subst_format_str _w _windowingsystem
 """.split())
+
+# Nombres privados de las clases base de customtkinter 5.2 (CTkBaseClass,
+# sus clases de escalado y de modo claro/oscuro, CTkFrame, CTk,
+# CTkToplevel, CTkScrollableFrame y CTkTextbox), sacados de su código
+# fuente: métodos y atributos que esas clases usan por dentro.
+CUSTOMTKINTER_NAMES = frozenset("""
+_apply_appearance_mode _apply_argument_scaling _apply_font_scaling
+_apply_geometry_scaling _apply_widget_scaling _apply_window_scaling
+_background_corner_colors _bg_color _block_update_dimensions_event
+_border_color _border_spacing _border_width _canvas _check_color_type
+_check_font_type _check_if_scrollbars_needed _check_image_type
+_corner_radius _create_grid _create_grid_for_text_and_scrollbars
+_create_window_id _current_height _current_width _desired_height
+_desired_width _detect_color_of_master _disable_macos_dark_title_bar _draw
+_draw_engine _enable_macos_dark_title_bar _fg_color
+_fit_frame_dimensions_to_canvas _focus_in_event _font
+_get_appearance_mode _get_widget_scaling _get_window_scaling
+_hide_x_scrollbar _hide_y_scrollbar _iconbitmap_method_called
+_iconify_called_after_windows_set_titlebar_color
+_iconify_called_before_window_exists _keyboard_shift_press_all
+_keyboard_shift_release_all _label _label_text _last_geometry_manager_call
+_last_resizable_args _max_height _max_width _min_height _min_width
+_mouse_wheel_all _orientation _overwrite_preferred_drawing_method
+_parent_canvas _parent_frame _parse_geometry_string
+_reverse_geometry_scaling _reverse_widget_scaling _reverse_window_scaling
+_revert_withdraw_after_windows_set_titlebar_color _scrollbar
+_scrollbar_button_color _scrollbar_button_hover_color
+_scrollbars_activated _set_appearance_mode _set_dimensions
+_set_scaled_min_max _set_scaling _set_scroll_increments _shift_pressed
+_state_before_windows_set_titlebar_color _text_color _textbox
+_update_dimensions_event _update_font _window_exists
+_windows_set_titlebar_color _windows_set_titlebar_color_called
+_windows_set_titlebar_icon _withdraw_called_after_windows_set_titlebar_color
+_withdraw_called_before_window_exists _x_scrollbar _y_scrollbar
+""".split())
+
+RESERVED_NAMES = TKINTER_NAMES | CUSTOMTKINTER_NAMES
 
 # Clases base de las que heredan nuestros widgets (por nombre, porque
 # customtkinter puede no estar instalado al ejecutar las pruebas).
@@ -105,9 +147,9 @@ class TkinterNameCollisions(unittest.TestCase):
                     continue
                 if not any(b in WIDGET_BASES for b in base_names(node)):
                     continue
-                for name in sorted(own_names(node) & TKINTER_NAMES):
+                for name in sorted(own_names(node) & RESERVED_NAMES):
                     problemas.append(f"{path}: {node.name}.{name} tapa un "
-                                     "nombre de tkinter")
+                                     "nombre de tkinter o de customtkinter")
         self.assertEqual(problemas, [], "\n" + "\n".join(problemas))
 
     def test_the_checker_actually_detects_a_collision(self):
@@ -119,7 +161,20 @@ class TkinterNameCollisions(unittest.TestCase):
         clase = next(n for n in ast.walk(tree)
                      if isinstance(n, ast.ClassDef))
         self.assertIn("ctk.CTkTextbox", base_names(clase))
-        self.assertIn("_bind", own_names(clase) & TKINTER_NAMES)
+        self.assertIn("_bind", own_names(clase) & RESERVED_NAMES)
+
+    def test_a_private_name_of_customtkinter_is_detected_too(self):
+        """El caso que rompió la lista: su propio `_draw` en un marco."""
+        codigo = ("import customtkinter as ctk\n"
+                  "class Lista(ctk.CTkFrame):\n"
+                  "    def __init__(self, master):\n"
+                  "        self._max_height = 400\n"
+                  "    def _draw(self, indice):\n        pass\n")
+        tree = ast.parse(codigo)
+        clase = next(n for n in ast.walk(tree)
+                     if isinstance(n, ast.ClassDef))
+        self.assertEqual(sorted(own_names(clase) & RESERVED_NAMES),
+                         ["_draw", "_max_height"])
 
 
 if __name__ == "__main__":

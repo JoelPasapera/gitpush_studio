@@ -3980,8 +3980,8 @@
  },
  {
   "file": "gitpush_studio/ui/dialogs/apply_zip.py",
-  "old": "            var = ctk.BooleanVar(value=False)\n            self.delete_checks[change.path] = var\n",
-  "new": "            var = ctk.BooleanVar(value=True)\n            self.delete_checks[change.path] = var\n",
+  "old": "            fila.check_label = \"borrar\"\n            fila.checked = False\n",
+  "new": "            fila.check_label = \"borrar\"\n            fila.checked = True\n",
   "desc": "ventana del zip: lo que no viene en el zip sale marcado para borrar",
   "tests": [
    "-f",
@@ -4106,6 +4106,107 @@
   "tests": [
    "-f",
    "tests.test_tower"
+  ]
+ },
+ {
+  "file": "tools/construir_exe.py",
+  "old": "    if is_interactive() and ask_yes(pregunta, read):\n",
+  "new": "    if is_interactive():\n",
+  "desc": "construir: instala PyInstaller o customtkinter sin esperar a que se conteste que sí",
+  "tests": [
+   "-f",
+   "tests.test_construir_exe"
+  ]
+ },
+ {
+  "file": "tools/construir_exe.py",
+  "old": "            with open(carpeta / \".gitignore\", \"x\", encoding=\"utf-8\",\n",
+  "new": "            with open(carpeta / \".gitignore\", \"w\", encoding=\"utf-8\",\n",
+  "desc": "construir: escribe encima de un «.gitignore» que ya estaba en dist/ o build/ (o sigue un enlace)",
+  "tests": [
+   "-f",
+   "tests.test_construir_exe"
+  ]
+ },
+ {
+  "file": "tools/construir_exe.py",
+  "old": "    archivo = Path(destino) / PAQUETES[sistema]\n    if archivo.exists():\n        archivo.unlink()\n",
+  "new": "    archivo = Path(destino) / PAQUETES[sistema]\n    for viejo in Path(destino).glob(\"GitPush-Studio-*\"):\n        viejo.unlink()\n",
+  "desc": "construir: al empaquetar borra también los paquetes de los otros sistemas",
+  "tests": [
+   "-f",
+   "tests.test_construir_exe"
+  ]
+ },
+ {
+  "file": "tools/construir_exe.py",
+  "old": "    if doble_clic:\n        wait_for_enter(read)\n    return codigo\n",
+  "new": "    if doble_clic and codigo == 0:\n        wait_for_enter(read)\n    return codigo\n",
+  "desc": "construir: con doble clic, la ventana se cierra sin dejar leer el error",
+  "tests": [
+   "-f",
+   "tests.test_construir_exe"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/apply_txt.py",
+  "old": "        return False, folded.get(name.casefold(), \"\")\n",
+  "new": "        return name.casefold() in folded, \"\"\n",
+  "desc": "revisar: un nombre con otras mayúsculas cuenta como el mismo (se crearía «main.py» junto a «Main.py»)",
+  "tests": [
+   "-f",
+   "tests.test_folder_listings",
+   "tests.test_apply_txt_edges",
+   "tests.test_apply_txt",
+   "tests.test_apply_zip"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/apply_txt.py",
+  "old": "        key = str(parent)\n        if key not in self._listings:\n",
+  "new": "        key = name\n        if key not in self._listings:\n",
+  "desc": "revisar: lo leído de una carpeta se usa para otra (respuestas de la carpeta equivocada)",
+  "tests": [
+   "-f",
+   "tests.test_folder_listings",
+   "tests.test_apply_txt_edges",
+   "tests.test_apply_txt",
+   "tests.test_apply_zip"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/apply_txt.py",
+  "old": "    base = listings.real_base(folder) if listings is not None else None\n",
+  "new": "    base = listings.real_base(folder.parent) if listings is not None else None\n",
+  "desc": "revisar: una ruta que sale del proyecto pasa la comprobación del sitio real",
+  "tests": [
+   "-f",
+   "tests.test_folder_listings",
+   "tests.test_apply_txt_edges",
+   "tests.test_apply_txt",
+   "tests.test_apply_zip"
+  ]
+ },
+ {
+  "file": "gitpush_studio/ui/filelist.py",
+  "old": "        fila = self._items[golpe.index]\n        if not isinstance(fila, Row):\n",
+  "new": "        fila = self._items[max(0, golpe.index - 1)]\n        if not isinstance(fila, Row):\n",
+  "desc": "lista: pulsar una casilla marca la fila de encima (se borraría otro archivo)",
+  "tests": [
+   "-f",
+   "tests.test_ui_filelist",
+   "tests.test_ui_apply_zip"
+  ]
+ },
+ {
+  "file": "gitpush_studio/ui/listlayout.py",
+  "old": "    if partes.action is not None and partes.action.contains(x, y):\n        return Hit(indice, PART_ACTION)\n",
+  "new": "    if partes.action is not None and partes.action.contains(x, y):\n        return Hit(indice, PART_CHECK)\n",
+  "desc": "lista: «Ver cambios» marca o desmarca la casilla",
+  "tests": [
+   "-f",
+   "tests.test_ui_filelist",
+   "tests.test_listlayout"
   ]
  }
 ]

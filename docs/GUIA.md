@@ -8,8 +8,11 @@ a usarla, el [README](../README.md); lo que cambió en cada versión, el [histor
 - [Revisión de seguridad](#revisión-de-seguridad)
 - [Analizar proyecto (📊)](#analizar-proyecto-)
 - [Registro de diagnóstico (🩺)](#registro-de-diagnóstico-)
+- [Torre de control (🗼)](#torre-de-control-)
 - [Publicación múltiple](#publicación-múltiple)
 - [Lo que no se publica, sin .gitignore](#lo-que-no-se-publica-sin-gitignore)
+- [El programa sin Python](#el-programa-sin-python)
+- [Listas largas](#listas-largas)
 - [Cómo se sabe que las pruebas sirven (pruebas de mutación)](#cómo-se-sabe-que-las-pruebas-sirven-pruebas-de-mutación)
 - [Mapa del código](#mapa-del-código)
 
@@ -19,6 +22,9 @@ Desde la carpeta del proyecto (la que tiene `GitPushStudio.pyw` y la carpeta `gi
 
 ```
 pip install customtkinter          # solo para la interfaz gráfica
+python tools/construir_exe.py      # el programa sin Python de este sistema, en dist/ (también
+                                   # con doble clic; si falta PyInstaller, se ofrece a instalarlo)
+python tools/construir_exe.py --paquete   # …y el archivo que se adjunta a la versión
 python -m gitpush_studio           # interfaz
 python -m unittest discover -s tests -t . -v
 python -m unittest tests.test_safety tests.test_backups -v     # seguridad de datos
@@ -48,6 +54,8 @@ python -m gitpush_studio.cli why ./mi-app notas/borrador.md    # ¿por qué no s
 python -m gitpush_studio.cli analyze ./mi-app --html informe.html --json datos.json
 python -m gitpush_studio.cli pull ./mi-app --url https://github.com/yo/mi-app.git --mode merge
 python -m gitpush_studio.cli versions ./mi-app
+python -m gitpush_studio.cli tower                                      # todos tus proyectos
+python -m gitpush_studio.cli tower --offline                            # …sin preguntar a GitHub
 python -m gitpush_studio.cli restore ./mi-app 272f003                    # versión: commit nuevo
 python -m gitpush_studio.cli restore ./mi-app respaldo-2026-10-16-0930   # respaldo: sin commit
 python -m gitpush_studio.cli release ./mi-app --url https://github.com/yo/mi-app.git --token ghp_… --tag v1.2.0
@@ -135,6 +143,9 @@ lista se recorta al final quedándose con lo más grave, nunca antes de mirar el
 - Lo que no se pudo leer (un texto descomunal, el presupuesto agotado) **se dice** en vez de dar
   un «sin hallazgos» falso. La ventana marca por defecto lo que no es `baja`, y la
   auto-publicación solo se detiene por `alta` o `media`.
+- En la ventana, los avisos van por grupos (archivos grandes, posibles secretos). Cada grupo
+  dice cuántos tiene marcados y, si tiene más de uno, lleva **«Marcar todos» y «Desmarcar
+  todos»**: solo tocan las casillas de ese grupo, y el que ahora no haría nada se ve apagado.
 - Por eso **«parece un valor de ejemplo»** (`baja`) solo se dice cuando lo es: plantillas
   (`${VAR}`, `$VAR`, `{{ var }}`, `<tu-token>`), señales claras (`example`, `changeme`,
   `dummy`, `xxxx`) o un valor hecho ENTERO de palabras de relleno (`your_api_key_here`,
@@ -160,6 +171,45 @@ propios, tema claro/oscuro, tablas accesibles, sin ninguna conexión: política 
 Lo que pasa por la consola se guarda también en `~/.gitpush_studio/registro/` (5 archivos de
 1 MB como mucho, rotando solos) para poder entender un fallo después de cerrar la app. Antes de
 escribir se tapan los tokens y las contraseñas dentro de URLs.
+
+## Torre de control (🗼)
+
+Todos los proyectos en una sola pantalla. Salen los perfiles guardados (por orden alfabético,
+como en la barra lateral) y, detrás, las carpetas de «Publicar varias carpetas» que no tienen
+perfil; una carpeta escrita de dos maneras es el mismo proyecto y sale una sola vez. De cada
+uno se miran cinco cosas, cada una por su lado y en paralelo (seis a la vez, y como mucho dos
+revisiones de secretos, que son lo que más lee del disco):
+
+| Columna | Qué mira | Cómo |
+|---|---|---|
+| **Sin subir** | Archivos cambiados, nuevos o borrados que aún no están en GitHub | `git status`, sin lo que el cuadro de ignorar del perfil deja fuera ni los repositorios anidados (que no se suben). «Nunca publicada» si la carpeta aún no es un repositorio; «Operación a medias» si hay un merge o un rebase sin terminar |
+| **GitHub** | Si GitHub tiene commits que tu carpeta no tiene («Va por delante»), al revés («N commits por subir»), las dos cosas («Separados») o si la rama aún no existe allí | `git ls-remote` de la rama y, si ese commit ya está en tu carpeta, `rev-list --left-right --count` |
+| **Web** | Si el repositorio publica una web con GitHub Pages y si esa web responde | La API (`has_pages`, la dirección y si la última publicación falló) y una petición a la web, con 10 s de tope |
+| **Pruebas** | Cómo acabó lo último de GitHub Actions en la rama | La ejecución más reciente de cada flujo: si alguna falló, la primera que falló (con su enlace); si alguna sigue en marcha, «En marcha…» |
+| **Secretos** | Lo que la revisión de seguridad marcaría al publicar | La misma revisión que al publicar, con el cuadro de ignorar del perfil. Lo que solo parece un ejemplo no cuenta |
+
+Arriba, el resumen cuenta proyectos, no celdas («4 proyectos · 3 con cambios sin subir · 1 con
+GitHub por delante…» o «todo al día»). Pulsar una celda explica abajo qué pasa y qué hacer, con
+el enlace para verlo en el navegador; «Abrir» carga el proyecto en el formulario (su perfil o,
+si no tiene, su carpeta, su repositorio y su rama, sin tocar el resto). En la terminal,
+`python -m gitpush_studio.cli tower` imprime lo mismo y sale con 0 si todo está al día, con 1
+si algo merece atención y con 2 si no hay proyectos; con `--offline` no consulta GitHub.
+
+**Solo mira, no cambia nada**, y está probado con una foto completa (contenido, fecha y permisos
+de cada archivo) de la carpeta, de su `.git` y del remoto antes y después:
+
+- **Ni en tu carpeta ni en su `.git`.** Un `git status` normal reescribe el índice cuando lo ve
+  desactualizado (basta con que un archivo cambie de fecha); aquí va con `--no-optional-locks`,
+  que no escribe nada. GitHub se consulta con `ls-remote`, que no trae nada, en vez de `fetch`.
+- **Ni en GitHub**: solo peticiones GET, sin reintentos (lo que no contesta, se vuelve a mirar con
+  «Actualizar»).
+- **Sin ventanas de credenciales**: `ls-remote` va con `GCM_INTERACTIVE=never` (el administrador
+  de credenciales de Git para Windows no se abre) y sin preguntar en la terminal. El token
+  guardado solo viaja si el perfil se conecta con él, y solo hacia github.com.
+- Lo que no se puede saber se dice («Sin acceso», «Sin conexión», «No se pudo mirar») y nunca se
+  toma por «al día». Una carpeta que aún no es un repositorio no pregunta nada a GitHub.
+- Sin token, GitHub da 60 consultas por hora: cada proyecto de GitHub usa dos o tres por pasada.
+  Con el token guardado son 5.000.
 
 ## Publicación múltiple
 
@@ -313,6 +363,58 @@ proyecto, y el `.gitignore` se publica: en GitHub se leía `ArchivoEjemplo1.md`,
   que hubiera en ese archivo fuera de su bloque y, en un worktree, es la compartida que git
   consulta de verdad.
 
+## El programa sin Python
+
+`tools/construir_exe.py` hace con PyInstaller el programa que se abre sin tener Python:
+«GitPush Studio.exe» en Windows, «GitPush Studio.app» en macOS y «GitPush Studio» en Linux,
+cada uno en su sistema. Se abre con doble clic o con `python tools/construir_exe.py`
+(`--un-archivo` para un solo ejecutable, `--paquete` para el archivo que se adjunta a la
+versión).
+
+- **Antes de empezar** mira si están PyInstaller y customtkinter. Si falta alguno, lo dice y
+  pregunta; solo lo instala con un «sí», y con el mismo Python que va a construir
+  (`python -m pip install …`). Sin nadie delante que pueda contestar, no pregunta: escribe la
+  orden.
+- **Qué toca**: `dist/` (el programa y el archivo para subir) y `build/` (el trabajo de
+  PyInstaller y su receta `.spec`), cada una con un `.gitignore` que deja fuera de Git todo lo
+  suyo. Al reconstruir, PyInstaller sustituye lo que dejó la vez anterior (`dist/GitPush Studio`
+  y `build/GitPush Studio`), así que ahí dentro no conviene guardar nada tuyo; y `--paquete`
+  sustituye solo su propio archivo. Un `.gitignore` que ya estuviera no se toca (se crea en
+  exclusiva, sin escribir encima ni seguir un enlace), y el resto del proyecto solo se lee.
+- **Con doble clic en Windows** la consola se cierra en cuanto el programa termina, así que
+  espera a que pulses Enter: tras construir, tras un error, una opción mal escrita o Ctrl+C.
+  Para saber si fue un doble clic mira qué programas comparten la consola
+  (`GetConsoleProcessList`): si solo están Python y su lanzador `py`, nadie más va a dejar la
+  ventana abierta; si está la terminal (cmd, PowerShell…), no hace falta esperar. Si no se
+  puede saber, espera. Al terminar bien, abre la carpeta con el programa señalado.
+- **En un registro** (como el de GitHub), un «✔» o un «✖» que no caben en la codificación de
+  la salida salen como «?» en vez de tumbar la construcción.
+
+## Listas largas
+
+La lista de archivos de «📦 Aplicar zip» y «📥 Aplicar TXT» (`ui/filelist.py`) es un solo lienzo
+de Tk que dibuja únicamente las filas que se ven, más unas pocas por arriba y por abajo. Al
+desplazarla se borran las que salen y se dibujan las que entran, así que aparece igual de rápido
+con 30 filas que con 30.000, y todas se pueden marcar. Antes cada fila eran cinco widgets de
+customtkinter (cada uno, un lienzo con sus formas dibujadas) y, con unas 350 filas, la ventana
+se quedaba parada 4 o 5 segundos.
+
+- **Qué fila hay en cada altura** (`ui/listlayout.py`, sin Tk): la suma acumulada de los altos
+  de las filas (las que llevan un aviso debajo son más altas) y una búsqueda binaria sobre ella.
+  Encontrar las filas visibles cuesta lo mismo esté la vista arriba o al final de la lista.
+- **Qué hay bajo el ratón**: la fila, por la misma búsqueda, y la parte (la casilla con su
+  texto, el botón o el resto) por sus coordenadas. Solo la casilla y su texto la marcan.
+- **Las casillas** se leen y se marcan con `mark(ruta)`, que funciona como una variable de Tk
+  (`get`/`set`): también las de las filas que no están dibujadas.
+- **El alto**: lo que queda de la ventana bajo las tarjetas o, en una pantalla baja, todo el alto
+  visible. La rueda baja primero la ventana hasta enseñar la lista entera y luego sus filas; al
+  subir, al revés.
+- **Revisar lee cada carpeta una vez** (`FolderListings`, en `core/apply_txt.py`). Para no crear
+  un archivo junto a otro que solo cambia en mayúsculas, cada ruta se comprueba tramo a tramo
+  contra lo que hay en cada carpeta, y antes la carpeta se volvía a leer en cada archivo. Lo
+  leído solo se recuerda mientras se revisa, que no escribe nada; al aplicar se vuelve a mirar el
+  disco, y la firma de cada archivo confirma que nada cambió entre medias.
+
 ## Cómo se sabe que las pruebas sirven (pruebas de mutación)
 
 Una prueba que pasa no demuestra nada si también pasaría con el código roto. `tools/mutaciones.py`
@@ -346,11 +448,28 @@ cuentan como detectadas. Las 87 que quedan la pasan, también contra las pruebas
 Las dos herramientas trabajan sobre **copias** del proyecto en carpetas temporales: tu
 carpeta solo se lee.
 
-Resultado del lote escrito a mano con esta versión: **368 de 368 mutaciones detectadas**
+Resultado del lote escrito a mano con esta versión: **387 de 387 mutaciones detectadas**
 (`tools/mutaciones_seguridad.json`:
 copias de seguridad, borrado verificado, traer cambios, restaurar, publicar, vista previa, el
 TXT, el lector, la revisión de secretos, la red, las descargas y qué proyectos del lote
-están marcados para publicarse, el token y aplicar un zip). Las 20 de la 3.8 defienden que
+están marcados para publicarse, el token, aplicar un zip, la ventana de la revisión de
+seguridad, la torre de control, construir el programa y las listas largas). Las 5 de la
+3.9.3 defienden que, al revisar con cada carpeta leída una sola vez, un nombre con otras
+mayúsculas no cuente como el mismo archivo, lo leído de una carpeta no se use para otra y una
+ruta que sale del proyecto no pase la comprobación del sitio real; y que en la lista nueva
+pulsar una casilla marque esa fila (no la de al lado: se borraría otro archivo) y «Ver cambios»
+no toque la casilla. Las 4 de la 3.9.2 defienden que
+construir el programa no instale nada sin un «sí», no escriba encima de un `.gitignore` que ya
+estaba en `dist/` o `build/` (ni siga un enlace), que empaquetar no borre los paquetes de los
+otros sistemas y que, con doble clic, la ventana no se cierre sin dejar leer el error. Las 7 de
+la 3.9 defienden que la torre de control solo
+mire: que su «git status» no reescriba el índice de tu carpeta, que el token solo vaya a
+«ls-remote» si el perfil lo usa, que no se abra la ventana de credenciales, que a GitHub solo
+se le pregunte (GET), que solo se abran direcciones web, que lo que parece un ejemplo no
+cuente como secreto y que «GitHub va por delante» no se quede en «no se pudo mirar». Las 3 de
+la 3.8.2 defienden que «Marcar todos» en la revisión de seguridad marque
+de verdad (lo que creías fuera no se publique), que «Desmarcar todos» desmarque y que lo
+marcado llegue a la respuesta de la ventana. Las 20 de la 3.8 defienden que
 aplicar un zip no borre lo que no marcaste (ni lo que viene en el zip o ignoras), no pise
 tu .env, no escriba dentro de .git ni con un zip cambiado o dañado, ni si la carpeta cambió
 entre revisar y aplicar, no siga sin copia de seguridad, no borre después de un fallo ni lo
@@ -453,7 +572,7 @@ gitpush_studio/
 ├── __main__.py          python -m gitpush_studio  → interfaz gráfica
 ├── cli.py               python -m gitpush_studio.cli → publish | batch | scan | pack | apply-txt
 │                        | apply-zip | analyze | scan-history | issues-txt | why | status | pull
-│                        | versions | restore | repos | branches | release
+│                        | versions | restore | repos | branches | release | tower
 ├── core/                cero tkinter, cero dependencias externas
 │   ├── errors.py        StepError · Cancelled · Blocked
 │   ├── fs.py            tamaños, binarios, rutas, nombres que no son UTF-8
@@ -485,7 +604,8 @@ gitpush_studio/
 │   ├── txtformat.py     el formato del TXT: lo que escribe pack y el lector tolerante de lo
 │   │                    que devuelve una IA (``` de Markdown, sin rayas, texto alrededor…)
 │   ├── diff.py          diferencias línea a línea (Myers, memoria lineal, presupuesto)
-│   ├── apply_txt.py     aplicar un TXT de vuelta: rutas seguras, línea a línea, copia previa
+│   ├── apply_txt.py     aplicar un TXT de vuelta: rutas seguras, línea a línea, copia previa;
+│   │                    al revisar, cada carpeta se lee una vez (FolderListings)
 │   ├── zipsource.py     el zip de una versión, leído sin fiarse de él: rutas que se salen,
 │   │                    .git, enlaces, cifrados, repetidos, tamaños; contenido comprobado
 │   │                    (CRC) y el zip igual que cuando se revisó
@@ -523,6 +643,8 @@ gitpush_studio/
 │   ├── licenses.py      catálogo de licencias · texto incluido o descargado · LICENSE exclusivo
 │   ├── publish.py       PublishJob · Callbacks · STEPS (13) · publish · publish_many
 │   ├── remotes.py       ¿la carpeta ya publica en OTRO repositorio? (nunca se cambia solo)
+│   ├── tower.py         torre de control: el estado de todos los proyectos sin cambiar nada
+│   │                    (git sin cerrojos, ls-remote en vez de fetch, a GitHub solo GET)
 │   ├── ghsession.py     la API de GitHub para descargas largas: una conexión, gzip con tope,
 │   │                    «Link», esperas por la cuota (compartidas), proxy, el token solo a la API
 │   ├── ghlimits.py      los límites de GitHub compartidos: cuota, «ve más despacio» y cuántas
@@ -546,12 +668,17 @@ gitpush_studio/
 │   ├── analytics.py     análisis del proyecto: lenguajes, generado, duplicados, TODO
 │   └── report_html.py   informe HTML autónomo (CSP estricta, sin red) y JSON
 ├── informe/plantilla.html   el informe: gráficos SVG propios, tema claro/oscuro, accesible
-├── assets/              el icono (dibujado por tools/crear_icono.py, sin librerías)
+├── assets/              el icono: .png, .ico (Windows) e .icns (macOS), dibujados por
+│                        tools/crear_icono.py sin librerías
 └── ui/                  solo widgets y callbacks
     ├── theme.py · widgets.py · base.py · console.py · help.py · jobs.py
     ├── token_field.py   el campo del token de cada ventana: lo nuevo se comprueba y se
     │                    guarda, también si cierras enseguida; avisa si el guardado caducó
     ├── diffview.py      diferencias con colores (solo lectura, se pueden copiar)
+    ├── listlayout.py    la geometría de una lista larga, sin Tk: qué fila cae en cada altura
+    │                    (sumas acumuladas y búsqueda binaria), dónde va cada parte, recortes
+    ├── filelist.py      la lista de archivos de «Aplicar zip» y «Aplicar TXT»: un lienzo que
+    │                    solo dibuja las filas que se ven (aparece al instante, con miles)
     ├── winshell.py      Windows por ctypes: soltar carpetas y el icono de la bandeja
     ├── app.py           ventana principal: compone las piezas de abajo
     ├── app_form.py      el formulario (estado, licencia, modo, ignorar)
@@ -563,6 +690,7 @@ gitpush_studio/
     └── dialogs/         batch · preview · review · clone · bulk_clone · consolidate · pages
                          · create_repo · sync · history · branches · release · analytics
                          · apply_txt · apply_zip · history_scan · why · remote · issues_txt
+                         · tower
 tools/
 ├── benchmark.py         proyecto sintético grande y tiempos de cada operación
 ├── estatico.py          revisión estática sin instalar nada: nombres sin definir, lo que
@@ -576,15 +704,19 @@ tools/
 ├── mutaciones_aceptadas.json   las roturas que dan igual, cada una con su motivo
 ├── copias.py            cada trabajador rompe y prueba una COPIA del proyecto, nunca el tuyo
 ├── consola.py           la salida de las herramientas no falla por un «✔» en Windows
-├── crear_icono.py       dibuja el icono (PNG e ICO escritos a mano)
-└── construir_exe.py     «GitPush Studio.exe» con PyInstaller (sin Python instalado)
+├── crear_icono.py       dibuja el icono (PNG, ICO e ICNS escritos a mano)
+└── construir_exe.py     el programa sin Python (PyInstaller) para Windows, macOS o Linux, en
+                         dist/ y build/ (fuera de Git) y, con --paquete, el archivo que se
+                         adjunta a la versión. Con doble clic dice lo que falta, abre la
+                         carpeta del programa y no se cierra sin dejar leer
 .github/workflows/pruebas.yml       las pruebas en Windows y Linux, con cada cambio
-.github/workflows/windows-exe.yml   el .exe al publicar una etiqueta «v…», si las pruebas pasan
+.github/workflows/binarios.yml      el programa para Windows, macOS y Linux al publicar una
+                                    etiqueta «v…», cada uno si las pruebas pasan en su sistema
 docs/GUIA.md             esta guía
 docs/capturas/           las capturas del README (la aplicación de verdad, con proyectos de prueba)
 CHANGELOG.md             lo que cambia en cada versión
 GitPushStudio.pyw        doble clic para abrir la aplicación (sin consola; .py: con consola)
-tests/                   1898 pruebas; las de seguridad comparan FOTOS completas de
+tests/                   2179 pruebas; las de seguridad comparan FOTOS completas de
                          carpeta y remoto antes/después (nada cambia fuera de lo aprobado).
                          No dependen de la configuración de git del equipo (`__init__.py`)
 ├── test_git_faults.py   cada orden de git de cada operación falla una vez: no se pierde
@@ -604,6 +736,11 @@ tests/                   1898 pruebas; las de seguridad comparan FOTOS completas
 ├── test_windows_only.py lo que solo se puede comprobar en un Windows de verdad
 ├── test_apply_txt.py    aplicar un TXT: nunca fuera, nunca a través de enlaces, línea a
 │                        línea byte a byte, copia previa, nada si algo cambió entre medias
+├── test_listlayout.py · test_ui_filelist.py   la lista larga: qué fila hay en cada altura
+│                        (contra la cuenta fila a fila, en miles de casos al azar), solo se
+│                        dibuja lo que se ve, cada clic marca su fila, la rueda y el alto
+├── test_folder_listings.py   revisar leyendo cada carpeta una vez da las mismas respuestas, y
+│                        al aplicar se vuelve a mirar el disco
 ├── test_zipsource.py · test_apply_zip.py · test_zipproject.py · test_ui_apply_zip.py
 │                        aplicar un zip: nombres peligrosos, enlaces, cifrados o dañados; nada
 │                        fuera, nada ignorado, nada borrado sin marcar; foto de la carpeta
@@ -626,6 +763,14 @@ tests/                   1898 pruebas; las de seguridad comparan FOTOS completas
 │                        nunca sale de la API, cuota, bomba gzip, reanudar = mismo TXT
 ├── test_ui_layout.py    las ventanas caben en la pantalla (también con el escalado de
 │                        Windows) y los botones nunca quedan dentro de lo que se desplaza
+├── test_construir_exe.py   la orden de PyInstaller en cada sistema, el archivo que se sube a
+│                        la versión, que el flujo de GitHub solo construye tras las pruebas,
+│                        que sin un «sí» no instala nada, que con doble clic espera tras
+│                        cualquier fallo y que Git no ve nada de lo generado
+├── test_tower.py · test_ui_tower.py   la torre de control: lo que dice cada comprobación, y la
+│                        foto de la carpeta, su .git y el remoto antes y después (solo mira)
+├── test_ui_review.py    la revisión de seguridad: «Marcar todos» y «Desmarcar todos» solo
+│                        tocan su grupo, y la ventana responde con lo que queda marcado
 ├── test_ghtoken.py · test_ui_tokens.py   el token nuevo se guarda en las seis ventanas que
 │                        lo piden (también al cerrar enseguida); lo rechazado, una contraseña
 │                        pegada por error o un campo vacío no tocan el guardado

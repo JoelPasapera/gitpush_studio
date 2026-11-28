@@ -42,8 +42,8 @@ from typing import (Callable, Dict, Iterable, List, Optional, Sequence, Set,
                     Tuple)
 
 from . import diff
-from .apply_txt import (BACKUP_ROOT, make_parents, resolve_target,
-                        split_safe_path)
+from .apply_txt import (BACKUP_ROOT, FolderListings, make_parents,
+                        resolve_target, split_safe_path)
 from .atomic import create_exclusive, write_bytes
 from .errors import StepError
 from .fs import fmt_size
@@ -326,7 +326,8 @@ def _compare_existing(change: ZipChange, reader: ZipReader,
 
 
 def _plan_entry(entry: ZipEntry, rel: str, carpeta: _Folder,
-                reader: ZipReader, plan: ZipPlan) -> ZipChange:
+                reader: ZipReader, plan: ZipPlan,
+                listings: Optional[FolderListings] = None) -> ZipChange:
     change = ZipChange(path=rel, status=STATUS_REJECTED, entry=entry)
     if not entry.usable:
         change.reason = entry.problem
@@ -349,7 +350,7 @@ def _plan_entry(entry: ZipEntry, rel: str, carpeta: _Folder,
     if problema:
         change.reason = problema
         return change
-    target, existe, problema = resolve_target(carpeta.root, partes)
+    target, existe, problema = resolve_target(carpeta.root, partes, listings)
     if problema:
         change.reason = problema
         return change
@@ -509,12 +510,16 @@ def plan_zip(zip_path: str, folder: str, extra_patterns: Sequence[str] = (),
                    is_git=carpeta.is_git)
     vienen: Set[str] = set()
     nuevos: List[ZipChange] = []
+    # Cada carpeta del proyecto se lee una vez para todo el zip: revisar no
+    # escribe, así que lo leído sigue valiendo (al aplicar se vuelve a
+    # mirar el disco, ver `_verify_unchanged`).
+    listados = FolderListings()
     with ZipReader(listing) as reader:
         for entry in listing.entries:
             rel = _relative(entry, plan.root)
             if entry.path:
                 vienen.add(path_key(rel))
-            change = _plan_entry(entry, rel, carpeta, reader, plan)
+            change = _plan_entry(entry, rel, carpeta, reader, plan, listados)
             plan.changes.append(change)
             if change.status == STATUS_NEW:
                 nuevos.append(change)

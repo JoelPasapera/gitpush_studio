@@ -6,9 +6,14 @@ la ventana enseña, archivo a archivo, qué cambiaría: nuevos,
 modificados (con su «Ver cambios»), iguales y rechazados con su motivo.
 Nada se escribe hasta pulsar «Aplicar», que pide confirmación y hace
 antes una copia exacta (ver `core.apply_txt`).
+
+La lista de archivos es una `FileList`: un solo lienzo que dibuja solo
+las filas que se ven, así que aparece al instante aunque el TXT traiga
+cientos de archivos, y todos se pueden marcar.
 """
 
 import threading
+import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox
 from typing import Dict, List, Optional
@@ -23,25 +28,25 @@ from ...core.fs import fmt_size, normalize_path
 from ...core.textenc import to_utf8
 from ..base import WorkerDialog
 from ..diffview import DiffContent, DiffDialog
+from ..filelist import FileList, Mark
+from ..listlayout import Badge, Row
 from ..theme import (AMBER, BADGE_AMBER_BG, BADGE_AMBER_FG, BADGE_BLUE_BG,
                      BADGE_GREEN_BG, BADGE_RED_BG, BADGE_RED_FG, BLUE,
-                     BORDER, GREEN_T, INPUT, MUTED, PANEL, RED, TEXT)
-from ..widgets import (browse_folder_into, button, entry, panel, scrollable,
-                       shorten)
+                     BORDER, GREEN_T, INPUT, MUTED, RED, TEXT)
+from ..widgets import browse_folder_into, button, entry, panel
 
-# Filas que se pintan como mucho (un TXT del proyecto entero puede traer
-# miles de archivos iguales: esos solo se cuentan).
-MAX_ROWS = 300
 # Lo que cabe en el cuadro de pegar sin que Tk se arrastre; un TXT mayor
 # se abre como archivo y se lee directamente del disco.
 MAX_PASTE_PREVIEW = 2 * 1024 * 1024
+# Lo que se deja libre bajo la lista, en píxeles de pantalla.
+LIST_MARGIN = 4
 
+# Lo que queda igual no se enseña: solo se cuenta en el resumen.
 BADGES = {
-    STATUS_NEW: (" nuevo ", BADGE_GREEN_BG, GREEN_T),
-    STATUS_MODIFIED: (" modifica ", BADGE_BLUE_BG, BLUE),
-    STATUS_SAME: (" igual ", PANEL, MUTED),
-    STATUS_REJECTED: (" no se aplica ", BADGE_RED_BG, BADGE_RED_FG),
-    "sospechoso": (" ⚠ revisar ", BADGE_AMBER_BG, BADGE_AMBER_FG),
+    STATUS_NEW: Badge("nuevo", BADGE_GREEN_BG, GREEN_T),
+    STATUS_MODIFIED: Badge("modifica", BADGE_BLUE_BG, BLUE),
+    STATUS_REJECTED: Badge("no se aplica", BADGE_RED_BG, BADGE_RED_FG),
+    "sospechoso": Badge("⚠ revisar", BADGE_AMBER_BG, BADGE_AMBER_FG),
 }
 
 
@@ -69,7 +74,10 @@ class ApplyTxtDialog(WorkerDialog):
         # Un texto pegado demasiado grande para el cuadro se guarda aquí
         # (entero) y el cuadro solo dice cuánto ocupa.
         self.source_text = ""
-        self.checks: Dict[str, ctk.BooleanVar] = {}
+        # La casilla «aplicar» de cada archivo de la lista, por ruta.
+        self.checks: Dict[str, Mark] = {}
+        # Lo revisado, por ruta (para «Ver cambios»).
+        self._changes: Dict[str, FileChange] = {}
         self._busy = threading.Lock()
 
         ctk.CTkLabel(self, text="📥  Aplicar cambios de un TXT",
@@ -120,8 +128,22 @@ class ApplyTxtDialog(WorkerDialog):
                                  kind="primary", height=40)
         self.btn_review.pack(fill="x", pady=(10, 0), **pad)
 
-        self.results = scrollable(self, height=200)
+        # Los resultados ocupan lo que queda entre «Revisar» y el pie: las
+        # notas arriba y, en el resto, la lista (que se desplaza sola).
+        self.results = ctk.CTkFrame(self, fg_color="transparent")
         self.results.pack(fill="both", expand=True, pady=(10, 0), **pad)
+        # Las notas de la revisión. Vacío no ocupa nada: un marco de
+        # customtkinter pide 200 píxeles de alto si no tiene nada dentro, y
+        # se quedaría con el sitio de la lista (Tk ni la llegaría a poner).
+        self.notes_box = ctk.CTkFrame(self.results, fg_color="transparent",
+                                      height=1)
+        self.notes_box.pack(fill="x")
+        self.file_list = FileList(self.results, f,
+                                  on_toggle=self._on_mark,
+                                  on_action=self._on_row_action)
+        self.file_list.pack(fill="x")
+        self.results.bind("<Configure>", lambda _e: self._fit_list_height(),
+                          add="+")
 
         self.lbl_status = ctk.CTkLabel(footer, text="", font=f.small,
                                        text_color=MUTED, justify="left",
@@ -232,10 +254,23 @@ class ApplyTxtDialog(WorkerDialog):
         self.post("plan", plan_apply(proj, text))
 
     def _clear_results(self) -> None:
-        for child in self.results.winfo_children():
+        for child in self.notes_box.winfo_children():
             child.destroy()
+        self.file_list.clear()
         self.checks = {}
         self.plan = None
+
+    def _fit_list_height(self) -> None:
+        """La lista ocupa lo que queda de la zona de resultados bajo las
+        notas (la zona crece y encoge con la ventana)."""
+        try:
+            # Antes de medir, que Tk termine de colocar lo que cambió.
+            self.update_idletasks()
+            alto = int(self.results.winfo_height()) - \
+                int(self.notes_box.winfo_height())
+        except tk.TclError:
+            return
+        self.file_list.set_max_height(alto - LIST_MARGIN)
 
     def _show_plan(self, plan: ApplyPlan) -> None:
         self.plan = plan
@@ -243,17 +278,17 @@ class ApplyTxtDialog(WorkerDialog):
         counts = plan.counts()
         visible = [c for c in plan.changes if c.status != STATUS_SAME]
         for note in plan.notes:
-            ctk.CTkLabel(self.results, text="ℹ " + note, font=f.small,
+            ctk.CTkLabel(self.notes_box, text="ℹ " + note, font=f.small,
                          text_color=AMBER, justify="left", wraplength=740
                          ).pack(anchor="w", padx=6, pady=(4, 0))
         selected = set(plan.default_selection())
-        for change in visible[:MAX_ROWS]:
-            self._row(change, change.path in selected)
-        if len(visible) > MAX_ROWS:
-            ctk.CTkLabel(self.results, text=f"… y {len(visible) - MAX_ROWS} "
-                                            "más (no se aplican desde aquí)",
-                         font=f.small, text_color=MUTED
-                         ).pack(anchor="w", padx=6, pady=(4, 0))
+        self._changes = {change.path: change for change in visible}
+        self.file_list.show([self._row_for(change, change.path in selected)
+                             for change in visible])
+        for change in visible:
+            if change.applicable:
+                self.checks[change.path] = self.file_list.mark(change.path)
+        self.after_idle(self._fit_list_height)
         partes = []
         if counts[STATUS_MODIFIED]:
             partes.append(f"{counts[STATUS_MODIFIED]} a modificar")
@@ -268,42 +303,34 @@ class ApplyTxtDialog(WorkerDialog):
                     MUTED if plan.applicable else AMBER)
         self._sync_apply_button()
 
-    def _row(self, change: FileChange, checked: bool) -> None:
-        f = self.fonts
-        row = ctk.CTkFrame(self.results, fg_color=PANEL, corner_radius=8)
-        row.pack(fill="x", padx=4, pady=3)
-        row.grid_columnconfigure(1, weight=1)
-        key = "sospechoso" if change.suspicious else change.status
-        text, bg, fg = BADGES[key]
-        ctk.CTkLabel(row, text=text, font=f.small, corner_radius=8,
-                     fg_color=bg, text_color=fg, width=104, height=20
-                     ).grid(row=0, column=0, sticky="w", padx=(8, 0),
-                            pady=6)
-        detail = shorten(change.path, 56)
+    @staticmethod
+    def _row_for(change: FileChange, checked: bool) -> Row:
+        """La fila de un archivo: lo que se puede aplicar, con «aplicar»
+        y «Ver cambios» (y sus líneas que entran y salen); lo que no, con
+        su motivo debajo; los avisos, también debajo."""
+        clave = "sospechoso" if change.suspicious else change.status
+        detalle = change.path
         if change.applicable:
-            detail += f"   +{change.added} −{change.removed}"
-        ctk.CTkLabel(row, text=detail, font=f.mono_s, text_color=TEXT,
-                     anchor="w").grid(row=0, column=1, sticky="ew",
-                                      padx=(8, 8))
+            detalle += f"   +{change.added} −{change.removed}"
+        rechazado = change.status == STATUS_REJECTED
+        motivo = change.reason if rechazado else " · ".join(change.warnings)
+        fila = Row(key=change.path, text=detalle, badge=BADGES.get(clave),
+                   note=motivo, note_color=RED if rechazado else AMBER)
         if change.applicable:
-            var = ctk.BooleanVar(value=checked)
-            self.checks[change.path] = var
-            ctk.CTkCheckBox(row, text="aplicar", variable=var,
-                            font=f.small, text_color=MUTED,
-                            checkbox_width=18, checkbox_height=18,
-                            command=self._sync_apply_button
-                            ).grid(row=0, column=2, padx=(0, 6))
-            button(row, f, "Ver cambios", lambda c=change: self._show(c),
-                   kind="ghost", width=104, height=26, font=f.small
-                   ).grid(row=0, column=3, padx=(0, 8))
-        why = change.reason if change.status == STATUS_REJECTED else \
-            " · ".join(change.warnings)
-        if why:
-            ctk.CTkLabel(row, text=why, font=f.small,
-                         text_color=RED if change.status == STATUS_REJECTED
-                         else AMBER, justify="left", wraplength=700,
-                         anchor="w").grid(row=1, column=0, columnspan=4,
-                                          sticky="w", padx=10, pady=(0, 6))
+            fila.check_label = "aplicar"
+            fila.checked = checked
+            fila.action_label = "Ver cambios"
+        return fila
+
+    def _on_mark(self, _row: Row) -> None:
+        """Se pulsó una casilla de la lista."""
+        self._sync_apply_button()
+
+    def _on_row_action(self, row: Row) -> None:
+        """Se pulsó «Ver cambios» en una fila."""
+        change = self._changes.get(row.key)
+        if change is not None:
+            self._show(change)
 
     def _show(self, change: FileChange) -> None:
         def loader() -> DiffContent:
@@ -389,10 +416,7 @@ class ApplyTxtDialog(WorkerDialog):
         for path, why in result.failed:
             self.app.log(f"  ✖ {path}: {why}", "err")
         # Lo revisado ya no vale: hay que volver a revisar para aplicar más.
-        for child in self.results.winfo_children():
-            child.destroy()
-        self.checks = {}
-        self.plan = None
+        self._clear_results()
 
     def handle(self, msg) -> None:
         kind = msg[0]

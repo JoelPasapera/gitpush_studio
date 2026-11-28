@@ -144,6 +144,12 @@ class Widget:
     def after(self, ms, fn=None, *args):
         return Scheduler.after(ms, fn, *args)
 
+    def after_idle(self, fn, *args):
+        return Scheduler.after(0, fn, *args)
+
+    def update_idletasks(self):
+        pass
+
     def after_cancel(self, cid):
         Scheduler.cancel(cid)
 
@@ -266,6 +272,150 @@ class Textbox(Widget):
         pass
 
 
+class Canvas(Widget):
+    """Un lienzo que apunta lo que se dibuja, sin dibujar nada.
+
+    Cada elemento guarda su tipo, coordenadas, opciones y etiquetas, para
+    que las pruebas vean qué hay pintado (`items`). La vista vertical se
+    desplaza como en Tk (`yview`, `canvasy`, `yscrollcommand`) dentro de
+    `scrollregion`; el alto visible es el `height` configurado."""
+
+    def __init__(self, master=None, **kw):
+        super().__init__(master, **kw)
+        self.items = {}
+        self._next_id = 1
+        self._top = 0.0
+
+    # dibujar ---------------------------------------------------------
+    def _create(self, kind, coords, kw):
+        if len(coords) == 1 and isinstance(coords[0], (list, tuple)):
+            coords = tuple(coords[0])
+        opciones = dict(kw)
+        tags = opciones.pop("tags", ())
+        if isinstance(tags, str):
+            tags = (tags,)
+        identificador = self._next_id
+        self._next_id += 1
+        self.items[identificador] = {"kind": kind, "coords": list(coords),
+                                     "options": opciones,
+                                     "tags": tuple(tags)}
+        return identificador
+
+    def create_rectangle(self, *coords, **kw):
+        return self._create("rectangle", coords, kw)
+
+    def create_polygon(self, *coords, **kw):
+        return self._create("polygon", coords, kw)
+
+    def create_text(self, *coords, **kw):
+        return self._create("text", coords, kw)
+
+    def create_line(self, *coords, **kw):
+        return self._create("line", coords, kw)
+
+    def create_oval(self, *coords, **kw):
+        return self._create("oval", coords, kw)
+
+    def _matching(self, tag_or_id):
+        if tag_or_id == "all":
+            return list(self.items)
+        if isinstance(tag_or_id, int):
+            return [tag_or_id] if tag_or_id in self.items else []
+        return [i for i, item in self.items.items()
+                if tag_or_id in item["tags"]]
+
+    def delete(self, *tags_or_ids):
+        for tag in tags_or_ids:
+            for identificador in self._matching(tag):
+                self.items.pop(identificador, None)
+
+    def find_withtag(self, tag):
+        return tuple(self._matching(tag))
+
+    def itemconfigure(self, tag_or_id, **kw):
+        for identificador in self._matching(tag_or_id):
+            self.items[identificador]["options"].update(kw)
+
+    itemconfig = itemconfigure
+
+    def itemcget(self, tag_or_id, option):
+        for identificador in self._matching(tag_or_id):
+            return self.items[identificador]["options"].get(option)
+        return None
+
+    def gettags(self, tag_or_id):
+        for identificador in self._matching(tag_or_id):
+            return self.items[identificador]["tags"]
+        return ()
+
+    def texts(self):
+        """El texto de cada elemento de texto dibujado."""
+        return [item["options"].get("text", "")
+                for item in self.items.values() if item["kind"] == "text"]
+
+    # vista -----------------------------------------------------------
+    def winfo_width(self):
+        return int(self._kw.get("width", 800))
+
+    def winfo_height(self):
+        return int(self._kw.get("height", 800))
+
+    def _region_height(self):
+        region = self._kw.get("scrollregion") or (0, 0, 0, 0)
+        return float(region[3]) - float(region[1])
+
+    def _view(self):
+        total = self._region_height()
+        if total <= 0:
+            return 0.0, 1.0
+        alto = self.winfo_height()
+        return self._top / total, min(1.0, (self._top + alto) / total)
+
+    def _move_to(self, top):
+        maximo = max(0.0, self._region_height() - self.winfo_height())
+        self._top = min(max(0.0, float(top)), maximo)
+        aviso = self._kw.get("yscrollcommand")
+        if aviso is not None:
+            primero, ultimo = self._view()
+            aviso(str(primero), str(ultimo))
+
+    def canvasx(self, x):
+        return float(x)
+
+    def canvasy(self, y):
+        return float(y) + self._top
+
+    def yview(self, *args):
+        if not args:
+            return self._view()
+        if args[0] == "moveto":
+            self.yview_moveto(float(args[1]))
+        elif args[0] == "scroll":
+            self.yview_scroll(int(args[1]), args[2])
+        return None
+
+    def yview_moveto(self, fraction):
+        self._move_to(float(fraction) * self._region_height())
+
+    def yview_scroll(self, number, what):
+        if what == "units":
+            paso = float(self._kw.get("yscrollincrement") or 1)
+        else:
+            paso = float(self.winfo_height())
+        self._move_to(self._top + int(number) * paso)
+
+
+class Scrollbar(Widget):
+    """Una barra de desplazamiento: recuerda lo último que le dijo la
+    lista (`set(primero, último)`)."""
+
+    def set(self, *values):
+        self._value = values
+
+    def get(self):
+        return self._value
+
+
 class InputDialog(Widget):
     RESPONSE = ""
 
@@ -274,8 +424,23 @@ class InputDialog(Widget):
 
 
 class Font:
-    def __init__(self, **kw):
+    """Una fuente (la de customtkinter o la de `tkinter.font`): cada
+    carácter mide 7 píxeles por el escalado, para que las pruebas puedan
+    calcular lo que cabe."""
+
+    def __init__(self, root=None, font=None, **kw):
         self.kw = kw
+        self.spec = font
+
+    def create_scaled_tuple(self, scaling):
+        return ("Stub", -round(int(self.kw.get("size", 11)) * scaling),
+                "normal")
+
+    def measure(self, text):
+        return 7 * len(text)
+
+    def metrics(self, *options):
+        return 15 if options else {"linespace": 15, "fixed": 1}
 
 
 class Messagebox:
@@ -343,9 +508,14 @@ def install():
     for name in ("showerror", "showinfo", "showwarning", "askyesno"):
         setattr(mb, name, getattr(Messagebox, name))
     tk.filedialog, tk.messagebox = fd, mb
+    tk.Canvas = Canvas
+    font = types.ModuleType("tkinter.font")
+    font.Font = Font
+    tk.font = font
     sys.modules["tkinter"] = tk
     sys.modules["tkinter.filedialog"] = fd
     sys.modules["tkinter.messagebox"] = mb
+    sys.modules["tkinter.font"] = font
 
     ctk = types.ModuleType("customtkinter")
     ctk._stub = True
@@ -357,6 +527,7 @@ def install():
                  "CTkSegmentedButton", "CTkScrollableFrame"):
         setattr(ctk, name, type(name, (Widget,), {}))
     ctk.CTkEntry = Entry
+    ctk.CTkScrollbar = Scrollbar
     ctk.CTkTextbox = Textbox
     ctk.CTkInputDialog = InputDialog
     ctk.CTkFont = Font

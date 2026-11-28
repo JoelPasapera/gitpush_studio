@@ -9,6 +9,7 @@ import tests.tkstub as tkstub
 
 tkstub.install()
 
+from tests.test_ui_filelist import click                         # noqa: E402
 from tests.test_ui_headless import HeadlessCase                  # noqa: E402
 
 from gitpush_studio.core import apply_txt as apply_module        # noqa: E402
@@ -84,7 +85,10 @@ class ApplyTxtDialogTests(HeadlessCase):
         self.review(dlg, texto)
         self.assertEqual(sorted(dlg.checks), ["app.js", "main.js"])
         self.assertEqual(dlg.selected_paths(), ["app.js"])
-        textos = " ".join(w.cget("text") or "" for w in self.widgets(dlg))
+        # Las notas son etiquetas; los motivos de cada archivo, filas de la
+        # lista (se lea lo que se ve ahora o haga falta desplazar).
+        textos = " ".join([w.cget("text") or "" for w in self.widgets(dlg)]
+                          + dlg.file_list.texts())
         self.assertIn("se saldría del proyecto", textos)
         self.assertIn("parece un resumen", textos)
         dlg.destroy()
@@ -138,6 +142,120 @@ class ApplyTxtDialogTests(HeadlessCase):
         dlg._review()
         tkstub.Scheduler.pump(lambda: not dlg.running)
         self.assertEqual(sorted(dlg.checks), ["app.js", "grande.txt"])
+        dlg.destroy()
+
+    def show_list(self, dlg) -> None:
+        """Lo que hace Tk al poner la ventana en pantalla: le dice a la
+        lista su ancho (hasta entonces no dibuja nada)."""
+        dlg.file_list.canvas.event("<Configure>", width=760)
+
+    def test_clicking_the_box_unchecks_it_and_the_button_says_so(self):
+        dlg = self.open_dialog()
+        self.review(dlg, CAMBIO + "MODULO: otro.js\n```\nx\n```\n")
+        self.show_list(dlg)
+        self.assertIn("Aplicar 2 archivos", dlg.btn_apply.cget("text"))
+        click(dlg.file_list, "otro.js", "box")
+        self.assertEqual(dlg.selected_paths(), ["app.js"])
+        self.assertIn("Aplicar 1 archivo", dlg.btn_apply.cget("text"))
+        click(dlg.file_list, "app.js", "box")
+        self.assertEqual(dlg.btn_apply.cget("state"), "disabled")
+        dlg.destroy()
+
+    def test_see_changes_from_the_button_of_the_row(self):
+        dlg = self.open_dialog()
+        self.review(dlg)
+        self.show_list(dlg)
+        click(dlg.file_list, "app.js", "action")
+        diffs = [w for w in self.widgets(self.app)
+                 if isinstance(w, DiffDialog)]
+        self.assertEqual(len(diffs), 1)
+        tkstub.Scheduler.pump(lambda: not diffs[0].running)
+        self.assertIn("+console.log(2)", diffs[0].view.all_text())
+        diffs[0].destroy()
+        dlg.destroy()
+
+    def test_each_row_says_what_it_is(self):
+        dlg = self.open_dialog()
+        self.review(dlg, CAMBIO + "MODULO: ../fuera.txt\n```\nx\n```\n")
+        filas = {fila.key: fila for fila in dlg.file_list.rows()}
+        self.assertEqual(filas["app.js"].badge.text, "modifica")
+        self.assertEqual(filas["app.js"].text, "app.js   +1 −1")
+        self.assertEqual(filas["app.js"].check_label, "aplicar")
+        self.assertEqual(filas["app.js"].action_label, "Ver cambios")
+        rechazada = next(f for clave, f in filas.items() if clave != "app.js")
+        self.assertEqual(rechazada.badge.text, "no se aplica")
+        self.assertEqual(rechazada.check_label, "")
+        self.assertIn("se saldría del proyecto", rechazada.note)
+        dlg.destroy()
+
+    def test_hundreds_of_files_are_all_listed_and_can_be_marked(self):
+        """Antes, de 300 en adelante «no se aplican desde aquí»."""
+        texto = "".join(f"MODULO: src/f{n:03d}.js\n```\nx = {n}\n```\n"
+                        for n in range(350))
+        dlg = self.open_dialog()
+        self.review(dlg, texto)
+        self.show_list(dlg)
+        self.assertEqual(len(dlg.checks), 350)
+        self.assertEqual(len(dlg.selected_paths()), 350)
+        self.assertLess(len(dlg.file_list.drawn()), 40)
+        dlg.checks["src/f349.js"].set(False)
+        dlg._sync_apply_button()
+        self.assertIn("Aplicar 349 archivos", dlg.btn_apply.cget("text"))
+        dlg.destroy()
+
+    def test_the_list_takes_what_is_left_of_the_results(self):
+        dlg = self.open_dialog()
+        dlg.results.winfo_height = lambda: 400
+        dlg.notes_box.winfo_height = lambda: 30
+        dlg._fit_list_height()
+        self.assertEqual(dlg.file_list._max_height, 400 - 30 - 4)
+        dlg.destroy()
+
+    def test_each_review_fits_the_list_to_the_results(self):
+        dlg = self.open_dialog()
+        dlg.results.winfo_height = lambda: 400
+        dlg.notes_box.winfo_height = lambda: 30
+        self.review(dlg)
+        tkstub.Scheduler.run_due()
+        self.assertEqual(dlg.file_list._max_height, 400 - 30 - 4)
+        dlg.destroy()
+
+    def test_notes_are_shown_and_cleared_on_the_next_review(self):
+        dlg = self.open_dialog()
+        self.review(dlg, CAMBIO + "Espero que te sirva.\n")
+        notas = [w.cget("text") for w in dlg.notes_box.winfo_children()]
+        self.assertEqual(len(notas), 1)
+        self.assertIn("Ignoré texto", notas[0])
+        self.review(dlg)
+        self.assertEqual(dlg.notes_box.winfo_children(), [])
+        dlg.destroy()
+
+    def test_empty_notes_take_no_room(self):
+        """Un marco vacío de customtkinter pide 200 píxeles de alto: sin
+        notas, se quedaba con el sitio de la lista (que salía en blanco)."""
+        dlg = self.open_dialog()
+        self.assertEqual(dlg.notes_box.cget("height"), 1)
+        dlg.destroy()
+
+    def test_a_window_that_cannot_be_measured_is_left_as_it_is(self):
+        dlg = self.open_dialog()
+        antes = dlg.file_list._max_height
+
+        def destruida() -> int:
+            raise tkstub.sys.modules["tkinter"].TclError("destruida")
+        dlg.results.winfo_height = destruida
+        dlg._fit_list_height()
+        self.assertEqual(dlg.file_list._max_height, antes)
+        dlg.destroy()
+
+    def test_applying_clears_the_list(self):
+        dlg = self.open_dialog()
+        self.review(dlg)
+        tkstub.Messagebox.ANSWER = True
+        dlg._apply()
+        tkstub.Scheduler.pump(lambda: not dlg.running)
+        self.assertEqual(dlg.file_list.rows(), [])
+        self.assertEqual(dlg.checks, {})
         dlg.destroy()
 
     def test_nothing_pasted_says_so(self):

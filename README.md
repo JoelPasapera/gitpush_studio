@@ -7,10 +7,10 @@
 </p>
 
 <p align="center">
-  <img alt="Versión 3.9.1" src="https://img.shields.io/badge/versi%C3%B3n-3.9.1-1f6feb">
+  <img alt="Versión 3.9.3" src="https://img.shields.io/badge/versi%C3%B3n-3.9.3-1f6feb">
   <img alt="Python 3.9 o superior" src="https://img.shields.io/badge/Python-3.9%2B-3776AB?logo=python&amp;logoColor=white">
   <img alt="Windows, macOS y Linux" src="https://img.shields.io/badge/escritorio-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-6e7781">
-  <img alt="2021 pruebas automáticas" src="https://img.shields.io/badge/pruebas-2021-2ea44f">
+  <img alt="2179 pruebas automáticas" src="https://img.shields.io/badge/pruebas-2179-2ea44f">
 </p>
 
 <p align="center">
@@ -88,7 +88,9 @@ carpetas y zips a la ventana, icono en la bandeja del sistema y arranque con el 
 
 Git sigue haciendo falta, porque la aplicación lo usa para todo lo que tiene que ver con
 repositorios. Los tres se construyen solos, y cada uno solo si las pruebas pasan en su sistema.
-Para hacerlo tú mismo: `pip install pyinstaller` y `python tools/construir_exe.py`.
+Para hacerlo tú mismo: doble clic en `tools/construir_exe.py` (o `python tools/construir_exe.py`
+en una terminal). Si falta PyInstaller, se ofrece a instalarlo; al terminar abre la carpeta con
+el programa, en `dist/`, que Git no sube.
 
 ### En macOS y Linux
 
@@ -264,7 +266,7 @@ Studio analizándose a sí mismo:
 
 ## Calidad
 
-- **2021 pruebas automáticas** que se ejecutan con cada cambio en Windows y en Linux, con Python
+- **2179 pruebas automáticas** que se ejecutan con cada cambio en Windows y en Linux, con Python
   3.9 y con el más reciente, y con la configuración de git de un equipo recién instalado y con
   la de Git para Windows.
 - Las pruebas de seguridad comparan una **foto completa de la carpeta y del remoto** antes y
@@ -272,7 +274,7 @@ Studio analizándose a sí mismo:
 - **Pruebas de mutación**: el código que borra, sobrescribe o decide qué se publica se rompe a
   propósito, rotura a rotura, para comprobar que alguna prueba lo nota. De las 3103 roturas
   automáticas se detectan 3016; las 87 restantes no cambian nada (cada una con su motivo
-  escrito) y ninguna pasa desapercibida. Las 378 escritas a mano, también detectadas.
+  escrito) y ninguna pasa desapercibida. Las 387 escritas a mano, también detectadas.
 - Esas zonas delicadas (24 archivos) se exigen **ejecutadas enteras** por las pruebas, y un
   fuzzing propio ataca todo lo que lee datos de fuera.
 
@@ -289,8 +291,9 @@ Cómo se ejecuta cada comprobación, en la [guía detallada](docs/GUIA.md#ejecut
 - **Algoritmos propios donde importaba**: diferencias línea a línea (Myers, con memoria lineal),
   los identificadores de git calculados en Python para verificar cada copia antes de borrar,
   lectura de archivos por lotes a un ritmo que se mide en vez de adivinarse, conexiones a GitHub
-  que se ajustan solas a sus límites (como el control de congestión de TCP) y los gráficos SVG
-  del informe, dibujados a mano.
+  que se ajustan solas a sus límites (como el control de congestión de TCP), listas de miles de
+  archivos que solo dibujan las filas que se ven (sumas acumuladas y búsqueda binaria) y los
+  gráficos SVG del informe, dibujados a mano.
 
 ```
 gitpush_studio/
@@ -321,12 +324,13 @@ python -m gitpush_studio.cli tower                            # la torre de cont
 
 Todas las órdenes y sus opciones, en la [guía detallada](docs/GUIA.md#ejecutar-y-comprobar).
 
-## Novedades de la 3.9.1
+## Novedades de la 3.9.3
 
-**El programa listo para Windows, macOS y Linux** en cada versión publicada. Al publicar una
-etiqueta `v…` (por ejemplo con «🏷 Publicar versión»), GitHub prueba el código en los tres
-sistemas y adjunta a la versión el programa de cada uno, que funciona sin tener Python. Lo de
-cada versión (como la torre de control de la 3.9.0), en el [historial de cambios](CHANGELOG.md).
+**«Aplicar zip» ya no se congela al revisar.** Con unos 350 archivos en la lista, la ventana se
+quedaba parada 4 o 5 segundos; ahora la lista aparece en unas centésimas, porque solo se dibujan
+las filas que se ven. Y se pueden marcar todas (antes, de la 300 en adelante no). Lo mismo en
+«📥 Aplicar TXT». Lo de cada versión (como construir el programa con doble clic de la 3.9.2), en
+el [historial de cambios](CHANGELOG.md).
 
 ## Documentación
 

@@ -41,7 +41,8 @@ import stat
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import (Callable, Dict, FrozenSet, Iterable, List, Optional,
+                    Sequence, Tuple)
 
 from . import diff
 from .atomic import create_exclusive, write_bytes
@@ -227,8 +228,16 @@ def _is_link(info: os.stat_result) -> bool:
     return tag in _LINK_REPARSE_TAGS
 
 
-def _inside(folder: Path, path: Path) -> bool:
-    base = os.path.normcase(os.path.realpath(str(folder)))
+def _real_base(folder: Path) -> str:
+    """La ruta real de la carpeta, tal como la compara `_inside`."""
+    return os.path.normcase(os.path.realpath(str(folder)))
+
+
+def _inside(folder: Path, path: Path, base: Optional[str] = None) -> bool:
+    """¿Queda la ruta real de `path` dentro de `folder`? `base` es la ruta
+    real de `folder`, si ya se sabe (`FolderListings` la recuerda)."""
+    if base is None:
+        base = _real_base(folder)
     real = os.path.normcase(os.path.realpath(str(path)))
     return real == base or real.startswith(base.rstrip(os.sep) + os.sep)
 
@@ -252,7 +261,68 @@ def _exact_name_present(parent: Path, name: str) -> Tuple[bool, str]:
     return False, ""
 
 
-def resolve_target(folder: Path, parts: Sequence[str]
+# Lo que hay en una carpeta: sus nombres, y cada nombre «plegado» (sin
+# mayúsculas) con el primero que lo tiene, en el orden de `os.listdir`.
+_Listing = Tuple[FrozenSet[str], Dict[str, str]]
+
+
+def _read_listing(parent: Path) -> Optional[_Listing]:
+    """Los nombres de `parent` (None si no se puede leer)."""
+    try:
+        names = os.listdir(str(parent))
+    except OSError:
+        return None
+    folded: Dict[str, str] = {}
+    for existing in names:
+        folded.setdefault(existing.casefold(), existing)
+    return frozenset(names), folded
+
+
+class FolderListings:
+    """Lo que hay en cada carpeta, leído una sola vez mientras se REVISA.
+
+    `resolve_target` mira, tramo a tramo, si cada nombre existe tal cual o
+    con otras mayúsculas, y para eso lee la carpeta. Sin recordarlo, una
+    carpeta con 2.000 archivos se leería 2.000 veces, una por archivo (en
+    total, cuatro millones de nombres), y en Windows leer una carpeta es
+    lento. Con esto se lee cada carpeta una vez y se busca en un conjunto
+    y un diccionario. También recuerda la ruta real de la carpeta del
+    proyecto, que `_inside` necesita en cada archivo.
+
+    Solo vale mientras nada cambia: para revisar, que no escribe nada. Al
+    aplicar, `resolve_target` se llama sin él y vuelve a mirar el disco
+    (y la firma de cada archivo confirma que nada cambió desde que se
+    revisó).
+    """
+
+    def __init__(self) -> None:
+        self._listings: Dict[str, Optional[_Listing]] = {}
+        self._bases: Dict[str, str] = {}
+
+    def lookup(self, parent: Path, name: str) -> Tuple[bool, str]:
+        """Lo mismo que `_exact_name_present`, leyendo `parent` solo la
+        primera vez."""
+        key = str(parent)
+        if key not in self._listings:
+            self._listings[key] = _read_listing(parent)
+        listing = self._listings[key]
+        if listing is None:
+            return False, ""
+        names, folded = listing
+        if name in names:
+            return True, ""
+        return False, folded.get(name.casefold(), "")
+
+    def real_base(self, folder: Path) -> str:
+        """La ruta real de `folder`, calculada una sola vez."""
+        key = str(folder)
+        if key not in self._bases:
+            self._bases[key] = _real_base(folder)
+        return self._bases[key]
+
+
+def resolve_target(folder: Path, parts: Sequence[str],
+                   listings: Optional[FolderListings] = None
                    ) -> Tuple[Optional[Path], bool, str]:
     """(ruta, ¿existe?, motivo de rechazo) de `parts` dentro de `folder`.
 
@@ -260,11 +330,18 @@ def resolve_target(folder: Path, parts: Sequence[str]
     cualquier tramo la rechaza (aunque apunte dentro: lo que se ve en el
     TXT no sería lo que se escribe). Al final, la ruta real tiene que
     seguir dentro de la carpeta.
+
+    `listings` recuerda lo leído de cada carpeta entre una llamada y otra:
+    solo para revisar (ver `FolderListings`); sin él, se mira el disco.
     """
+    base = listings.real_base(folder) if listings is not None else None
     current = folder
     for depth, part in enumerate(parts):
         last = depth == len(parts) - 1
-        exact, similar = _exact_name_present(current, part)
+        if listings is not None:
+            exact, similar = listings.lookup(current, part)
+        else:
+            exact, similar = _exact_name_present(current, part)
         if similar:
             return None, False, (f"ya existe «{similar}» (solo cambian "
                                  "mayúsculas y minúsculas): no creo otro")
@@ -275,7 +352,7 @@ def resolve_target(folder: Path, parts: Sequence[str]
                 problem = windows_name_problem(pending)
                 if problem:
                     return None, False, problem
-            if not _inside(folder, current.parent):
+            if not _inside(folder, current.parent, base):
                 return None, False, "se saldría de la carpeta del proyecto"
             return folder.joinpath(*parts), False, ""
         try:
@@ -296,7 +373,7 @@ def resolve_target(folder: Path, parts: Sequence[str]
                 return None, True, "es una carpeta, no un archivo"
             if not stat.S_ISREG(info.st_mode):
                 return None, True, "no es un archivo normal"
-    if not _inside(folder, current):
+    if not _inside(folder, current, base):
         return None, True, "se saldría de la carpeta del proyecto"
     return current, True, ""
 
@@ -599,7 +676,8 @@ def _plan_existing(change: FileChange, module: TxtModule) -> None:
         change.warnings.append("cambia más de la mitad del archivo")
 
 
-def _plan_module(folder: Path, module: TxtModule) -> FileChange:
+def _plan_module(folder: Path, module: TxtModule,
+                 listings: Optional[FolderListings] = None) -> FileChange:
     relative = module.path if not module.repo else \
         module.repo + "/" + module.path
     change = FileChange(path=relative, target=None, status=STATUS_REJECTED,
@@ -620,7 +698,7 @@ def _plan_module(folder: Path, module: TxtModule) -> FileChange:
         change.reason = problem
         return change
     change.path = "/".join(parts)
-    target, exists, problem = resolve_target(folder, parts)
+    target, exists, problem = resolve_target(folder, parts, listings)
     if problem:
         change.reason = problem
         return change
@@ -663,8 +741,10 @@ def plan_apply(folder: str, text: str) -> ApplyPlan:
         plan.notes.append("Es el TXT de un perfil: cada archivo va a la "
                           "carpeta de su repositorio dentro de la elegida.")
     seen: Dict[str, int] = {}
+    # Cada carpeta se lee una vez para todo el TXT (revisar no escribe).
+    listings = FolderListings()
     for module in parsed.modules:
-        change = _plan_module(root, module)
+        change = _plan_module(root, module, listings)
         plan.changes.append(change)
         key = change.path.casefold()
         seen[key] = seen.get(key, 0) + 1

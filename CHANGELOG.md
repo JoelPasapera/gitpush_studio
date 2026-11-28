@@ -4,6 +4,76 @@ Lo que cambia en cada versión de GitPush Studio, de la más reciente a la más 
 hace la aplicación hoy está en el [README](README.md); cómo funciona por dentro, en la
 [guía detallada](docs/GUIA.md).
 
+## Qué cambia en 3.9.3
+
+**«Aplicar zip» ya no se congela al revisar.**
+
+- Con un zip de un proyecto web normal (unos 800 archivos: 27 que cambian, 5 nuevos y 321 que ya
+  no vienen en el zip), la ventana se quedaba parada unos 4 segundos al terminar de revisar, y
+  casi medio segundo más cada vez que se volvía a revisar. Lo lento no era comparar el zip con la
+  carpeta (eso ya iba en otro hilo, y tarda unas décimas): era pintar la lista. Cada fila eran
+  cinco widgets de customtkinter (el marco redondeado, la etiqueta, la ruta, la casilla y el
+  botón), y cada uno es un lienzo de Tk con sus formas dibujadas: con 300 filas, unos 1.200.
+- Ahora la lista entera es UN lienzo que solo dibuja las filas que se ven (y unas pocas más);
+  al desplazarla, se borran las que salen y se dibujan las que entran. Con esos mismos archivos,
+  la revisión completa pasa de casi 5 segundos a unas dos décimas, y el mayor parón de la
+  ventana, de 3,6 segundos a 15 milésimas (medido en Linux con la ventana de verdad). Se ve
+  igual que antes: las mismas etiquetas de color, la misma casilla y el mismo «Ver cambios», y el
+  puntero cambia sobre lo que se puede pulsar.
+- **Todas las filas se pueden marcar.** Antes se enseñaban 300 como mucho, y del resto la
+  ventana decía «no se pueden marcar desde aquí». Ahora salen todas.
+- La lista ocupa lo que queda de la ventana bajo las tarjetas. En una pantalla baja (como una de
+  728 píxeles de alto) ocupa todo el alto visible: la rueda primero desplaza la ventana hasta que
+  la lista se ve entera y luego sus filas; al subir, al revés. Así nunca se mueven filas medio
+  tapadas.
+- Lo mismo en «📥 Aplicar TXT», que tenía el mismo límite de 300 filas y la misma espera.
+- Revisar también lee menos el disco. Para no crear «main.py» junto a un «Main.py» que ya
+  existe, cada archivo miraba qué hay en cada carpeta de su ruta, y lo leía de nuevo cada vez: con
+  400 archivos en una carpeta, 400 lecturas de esa carpeta. Ahora cada carpeta se lee una vez por
+  revisión: con el proyecto de arriba, de 1.410 lecturas a 8. En Windows leer una carpeta suele
+  ser bastante más lento, así que allí se nota más. Solo vale mientras se revisa, que no escribe
+  nada: al aplicar se vuelve a mirar el disco, y lo que cambió entre medias se sigue detectando.
+- Pruebas nuevas: `test_listlayout.py` (la geometría de la lista, con miles de casos al azar
+  comparados con la cuenta fila a fila), `test_ui_filelist.py` (solo se dibuja lo que se ve,
+  cada clic marca su fila, la rueda, el alto), `test_folder_listings.py` (con lo leído
+  recordado, exactamente las mismas respuestas que sin ello, y al aplicar no se usa) y las de
+  las dos ventanas. `test_tk_collisions.py` vigila ahora también los nombres internos de
+  customtkinter (la lista chocó con uno mientras se hacía). Y 5 mutaciones nuevas en el lote
+  escrito a mano (387).
+
+## Qué cambia en 3.9.2
+
+**Construir el programa con doble clic ya funciona.**
+
+- Al abrir `tools/construir_exe.py` con doble clic en Windows, la ventana se cerraba sola sin
+  dejar leer nada: si faltaba PyInstaller, el error salía y desaparecía en el mismo instante; y
+  si todo iba bien, también se cerraba, sin decir dónde había quedado el programa. Ahora:
+  - Antes de empezar comprueba que están PyInstaller y customtkinter. Si falta alguno, lo dice
+    y pregunta si lo instala; solo lo instala si contestas que sí, y con el mismo Python que va
+    a construir. Si no hay nadie delante para contestar (en GitHub), no pregunta: escribe la
+    orden exacta para instalarlo.
+  - Al terminar dice dónde está el programa y qué hacer con él (que para llevarlo a otro sitio
+    hay que copiar su carpeta entera), y abre esa carpeta con el programa señalado.
+  - Con doble clic, la ventana espera a que pulses Enter antes de cerrarse, también tras un
+    error, una opción mal escrita o Ctrl+C. Desde una terminal no espera (la terminal ya se
+    queda abierta): lo distingue mirando qué programas comparten la consola.
+- Todo lo que genera queda en `dist/` (el programa y, con `--paquete`, el archivo para subir)
+  y en `build/` (el trabajo de PyInstaller y su receta `.spec`, que antes quedaba suelta en el
+  proyecto). Las dos carpetas llevan un `.gitignore` que le dice a Git que no las suba: si no,
+  al publicar el proyecto, también con GitPush Studio, se subirían decenas de megas de programa
+  construido. Un `.gitignore` que ya estuviera ahí no se toca. Lo que dejó la 3.9.1 en la raíz
+  del proyecto (`GitPush Studio.spec` y, si usaste `--paquete`, los archivos `GitPush-Studio-…`)
+  no se borra solo: puedes borrarlo tú.
+- En GitHub, el último mensaje de la construcción de Windows («✔ Listo para subir») podía
+  tumbarla ya terminada: allí la salida va a un registro en cp1252, que no tiene ese signo.
+  Ahora sale «?» en su lugar, como en las demás herramientas de `tools/`.
+- Pruebas nuevas en `tests/test_construir_exe.py` (de 22 a 77): lo que falta y la pregunta (sin
+  un «sí» no se instala nada), cuándo es un doble clic (con una consola de Windows de mentira),
+  que con doble clic espera tras cada tipo de fallo, que se abre la carpeta del programa, que
+  Git no ve nada de lo generado, que empaquetar no toca nada más de `dist/`, y el archivo
+  ejecutado de verdad, con un PyInstaller de mentira y la salida en cp1252, como en GitHub. Y 4
+  mutaciones nuevas en el lote escrito a mano (382).
+
 ## Qué cambia en 3.9.1
 
 **El programa listo para Windows, macOS y Linux** en cada versión publicada.

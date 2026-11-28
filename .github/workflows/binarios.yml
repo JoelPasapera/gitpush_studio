@@ -84,13 +84,15 @@ jobs:
       - name: Tk disponible
         run: python -c "import tkinter; tkinter.Tcl(); print('Tk', tkinter.TkVersion)"
 
+      # Deja el programa y su archivo en «dist/».
       - name: Construir y empaquetar
         run: python tools/construir_exe.py --paquete
 
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.archivo }}
-          path: ${{ matrix.archivo }}
+          path: dist/${{ matrix.archivo }}
+          if-no-files-found: error
 
   # Solo este trabajo puede escribir en el repositorio, y solo para
   # adjuntar los archivos a la versión de la etiqueta.

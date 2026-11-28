@@ -8,11 +8,18 @@ escribe hasta pulsar «Aplicar», que pide confirmación y hace antes una
 copia exacta (ver `core.apply_zip`). Después, «Publicar ahora» sube esa
 carpeta con el mensaje de la versión, pasando por la vista previa y la
 revisión de seguridad de siempre.
+
+La lista de archivos es una `FileList`: un solo lienzo que dibuja solo
+las filas que se ven. Con cientos de archivos aparece al instante y se
+pueden marcar todos (antes, cada fila eran cinco widgets, la ventana se
+quedaba parada segundos y más de 300 filas no se enseñaban).
 """
 
+import tkinter as tk
+from collections import defaultdict
 from pathlib import Path
 from tkinter import filedialog, messagebox
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import DefaultDict, Dict, List, Optional, Sequence, Tuple
 
 import customtkinter as ctk
 
@@ -28,24 +35,27 @@ from ...core.zipproject import (FolderCandidate, FolderMatch, rank_folders,
 from ...core.zipsource import ZipListing, read_listing
 from ..base import WorkerDialog
 from ..diffview import DiffContent, DiffDialog
+from ..filelist import FileList, Mark, widget_scaling
+from ..listlayout import Badge, Header, Item, Row
 from ..theme import (AMBER, BADGE_AMBER_BG, BADGE_AMBER_FG, BADGE_BLUE_BG,
                      BADGE_GREEN_BG, BADGE_RED_BG, BADGE_RED_FG, BLUE,
-                     GREEN_T, MUTED, PANEL, RED, TEXT)
-from ..widgets import browse_folder_into, button, entry, panel, set_text, \
-    shorten
+                     BORDER, GREEN_T, MUTED, RED)
+from ..widgets import browse_folder_into, button, entry, panel, set_text
 
-# Filas que se pintan como mucho: un proyecto puede traer miles de
-# archivos, y Tk se arrastra con tantas. Lo que pasa de aquí se cuenta.
-MAX_ROWS = 300
 # Dónde se recuerda, para la próxima vez, la carpeta de cada zip.
 REMEMBERED_KEY = "zip_folders"
+# Lo que se deja libre bajo la lista, en píxeles de pantalla.
+LIST_MARGIN = 12
+# Lo que tiene que quedar bajo las tarjetas para que la lista quepa ahí
+# sin desplazar la ventana (sin escalar: unas seis filas).
+LIST_COMFORT = 240
 
 BADGES = {
-    STATUS_CHANGED: (" cambia ", BADGE_BLUE_BG, BLUE),
-    STATUS_NEW: (" nuevo ", BADGE_GREEN_BG, GREEN_T),
-    STATUS_MISSING: (" no viene ", BADGE_AMBER_BG, BADGE_AMBER_FG),
-    STATUS_IGNORED: (" no se toca ", PANEL, MUTED),
-    STATUS_REJECTED: (" no se aplica ", BADGE_RED_BG, BADGE_RED_FG),
+    STATUS_CHANGED: Badge("cambia", BADGE_BLUE_BG, BLUE),
+    STATUS_NEW: Badge("nuevo", BADGE_GREEN_BG, GREEN_T),
+    STATUS_MISSING: Badge("no viene", BADGE_AMBER_BG, BADGE_AMBER_FG),
+    STATUS_IGNORED: Badge("no se toca", BORDER, MUTED),
+    STATUS_REJECTED: Badge("no se aplica", BADGE_RED_BG, BADGE_RED_FG),
 }
 GROUPS = (
     (STATUS_CHANGED, "Cambian"),
@@ -80,8 +90,12 @@ class ApplyZipDialog(WorkerDialog):
         self.listing: Optional[ZipListing] = None
         self.message = ""                 # el mensaje para publicar
         self.applied_folder = ""          # dónde se aplicó por última vez
-        self.apply_checks: Dict[str, ctk.BooleanVar] = {}
-        self.delete_checks: Dict[str, ctk.BooleanVar] = {}
+        # Las casillas de la lista (ruta → casilla): «aplicar» en lo que
+        # cambia o es nuevo, «borrar» en lo que ya no viene en el zip.
+        self.apply_checks: Dict[str, Mark] = {}
+        self.delete_checks: Dict[str, Mark] = {}
+        # Lo revisado, por ruta (para «Ver cambios» y la pregunta).
+        self._changes: Dict[str, ZipChange] = {}
 
         body, footer = self.scrolling_layout(
             "📦  Aplicar un zip como nueva versión",
@@ -118,6 +132,26 @@ class ApplyZipDialog(WorkerDialog):
         self.btn_review.pack(fill="x", padx=12, pady=(0, 6))
         self.results = ctk.CTkFrame(body, fg_color="transparent")
         self.results.pack(fill="both", expand=True, padx=8)
+        # Las notas de la revisión. Vacío no ocupa nada: un marco de
+        # customtkinter pide 200 píxeles de alto si no tiene nada dentro, y
+        # se quedaría con el sitio de la lista (Tk ni la llegaría a poner).
+        self.notes_box = ctk.CTkFrame(self.results, fg_color="transparent",
+                                      height=1)
+        self.notes_box.pack(fill="x")
+        # El lienzo con el que se desplaza el cuerpo de la ventana.
+        lienzo = getattr(body, "_parent_canvas", None)
+        self.file_list = FileList(self.results, f, on_toggle=self._on_mark,
+                                  on_action=self._on_row_action,
+                                  outer=lienzo)
+        self.file_list.pack(fill="x", pady=(2, 0))
+        # Al cambiar el tamaño de la ventana, o el de las notas de encima,
+        # la lista se adapta a lo que queda («+»: sin quitarle su aviso al
+        # cuerpo desplazable, que también lo usa).
+        if lienzo is not None:
+            lienzo.bind("<Configure>", lambda _e: self._fit_list_height(),
+                        add="+")
+            self.notes_box.bind("<Configure>",
+                                lambda _e: self._fit_list_height(), add="+")
 
         self.lbl_status = ctk.CTkLabel(footer, text="", font=f.small,
                                        text_color=MUTED, justify="left",
@@ -266,10 +300,12 @@ class ApplyZipDialog(WorkerDialog):
         self.post("plan", plan, mensaje)
 
     def _clear_results(self) -> None:
-        for child in self.results.winfo_children():
+        for child in self.notes_box.winfo_children():
             child.destroy()
+        self.file_list.clear()
         self.apply_checks = {}
         self.delete_checks = {}
+        self._changes = {}
         self.plan = None
 
     def _show_plan(self, plan: ZipPlan, message: str) -> None:
@@ -280,31 +316,64 @@ class ApplyZipDialog(WorkerDialog):
         f = self.fonts
         for nota in plan.notes:
             color = AMBER if plan.foreign and "¿seguro" in nota else MUTED
-            ctk.CTkLabel(self.results, text="ℹ " + nota, font=f.small,
+            ctk.CTkLabel(self.notes_box, text="ℹ " + nota, font=f.small,
                          text_color=color, justify="left", wraplength=780
                          ).pack(anchor="w", padx=6, pady=(4, 0))
-        pintadas = 0
-        for estado, titulo in GROUPS:
-            grupo = [c for c in plan.changes if c.status == estado]
-            if not grupo:
+        self.file_list.show(self._list_items(plan))
+        for change in plan.changes:
+            if change.status == STATUS_SAME:
                 continue
-            ctk.CTkLabel(self.results, text=f"{titulo}  ({len(grupo)})",
-                         font=f.small, text_color=TEXT, anchor="w"
-                         ).pack(anchor="w", padx=6, pady=(10, 2))
-            for change in grupo:
-                if pintadas >= MAX_ROWS:
-                    break
-                self._row(change)
-                pintadas += 1
-        visibles = sum(1 for c in plan.changes if c.status != STATUS_SAME)
-        if visibles > pintadas:
-            ctk.CTkLabel(self.results, text=f"… y {visibles - pintadas} más "
-                                            "(no se pueden marcar desde "
-                                            "aquí)", font=f.small,
-                         text_color=MUTED).pack(anchor="w", padx=6,
-                                                pady=(4, 0))
+            self._changes[change.path] = change
+            if change.writable:
+                self.apply_checks[change.path] = \
+                    self.file_list.mark(change.path)
+            elif change.deletable:
+                self.delete_checks[change.path] = \
+                    self.file_list.mark(change.path)
+        self.after_idle(self._fit_list_height)
         self.status(self._summary(plan), AMBER if plan.foreign else MUTED)
         self._sync_buttons()
+
+    def _list_items(self, plan: ZipPlan) -> List[Item]:
+        """Los grupos de la lista, en el orden de GROUPS, cada uno con su
+        título y sus filas (lo que queda igual no se enseña)."""
+        por_estado: DefaultDict[str, List[ZipChange]] = defaultdict(list)
+        for change in plan.changes:
+            por_estado[change.status].append(change)
+        items: List[Item] = []
+        for estado, titulo in GROUPS:
+            grupo = por_estado.get(estado, [])
+            if not grupo:
+                continue
+            items.append(Header(f"{titulo}  ({len(grupo)})"))
+            items.extend(self._row_for(change) for change in grupo)
+        return items
+
+    def _fit_list_height(self) -> None:
+        """El alto de la lista.
+
+        Si bajo las tarjetas cabe con holgura, ocupa justo lo que queda:
+        todo a la vista, sin desplazar la ventana. Si no (una pantalla
+        baja), ocupa todo el alto visible: al desplazar la ventana una vez
+        las tarjetas se van y la lista se ve entera, con tantas filas como
+        quepan en la pantalla."""
+        lienzo = getattr(self.body, "_parent_canvas", None)
+        if lienzo is None:
+            return
+        try:
+            # Antes de medir, que Tk termine de colocar lo que acaba de
+            # cambiar (las notas, la lista): si no, mide lo de antes.
+            self.update_idletasks()
+            visible = int(lienzo.winfo_height())
+            arriba = int(self.results.winfo_y()) + \
+                int(self.file_list.winfo_y())
+        except tk.TclError:
+            return
+        restante = visible - arriba - LIST_MARGIN
+        if restante >= round(LIST_COMFORT * widget_scaling(self)):
+            self.file_list.set_max_height(restante)
+        else:
+            self.file_list.set_max_height(visible - LIST_MARGIN)
 
     def _summary(self, plan: ZipPlan) -> str:
         """El resumen bajo la lista: cuántos archivos hay en cada estado
@@ -324,48 +393,42 @@ class ApplyZipDialog(WorkerDialog):
             resumen += f"\nAl publicar: «{self.message}»."
         return resumen
 
-    def _row(self, change: ZipChange) -> None:
-        f = self.fonts
-        row = ctk.CTkFrame(self.results, fg_color=PANEL, corner_radius=8)
-        row.pack(fill="x", padx=4, pady=3)
-        row.grid_columnconfigure(1, weight=1)
-        texto, fondo, color = BADGES[change.status]
-        ctk.CTkLabel(row, text=texto, font=f.small, corner_radius=8,
-                     fg_color=fondo, text_color=color, width=104, height=20
-                     ).grid(row=0, column=0, sticky="w", padx=(8, 0), pady=6)
+    @staticmethod
+    def _row_for(change: ZipChange) -> Row:
+        """La fila de un archivo: lo que cambia o es nuevo, con «aplicar»
+        (marcada) y «Ver cambios»; lo que no viene, con «borrar» (nunca
+        marcada de entrada); y debajo, los avisos y el porqué de lo que no
+        se toca."""
         detalle = describe(change)[2:]
         if change.status in (STATUS_MISSING, STATUS_IGNORED,
                              STATUS_REJECTED):
             detalle = change.path
-        ctk.CTkLabel(row, text=shorten(detalle, 70), font=f.mono_s,
-                     text_color=TEXT, anchor="w"
-                     ).grid(row=0, column=1, sticky="ew", padx=(8, 8))
-        if change.writable:
-            var = ctk.BooleanVar(value=True)
-            self.apply_checks[change.path] = var
-            ctk.CTkCheckBox(row, text="aplicar", variable=var, font=f.small,
-                            text_color=MUTED, checkbox_width=18,
-                            checkbox_height=18, command=self._sync_buttons
-                            ).grid(row=0, column=2, padx=(0, 6))
-            button(row, f, "Ver cambios", lambda c=change: self._show(c),
-                   kind="ghost", width=104, height=26, font=f.small
-                   ).grid(row=0, column=3, padx=(0, 8))
-        elif change.deletable:
-            var = ctk.BooleanVar(value=False)
-            self.delete_checks[change.path] = var
-            ctk.CTkCheckBox(row, text="borrar", variable=var, font=f.small,
-                            text_color=MUTED, checkbox_width=18,
-                            checkbox_height=18, command=self._sync_buttons
-                            ).grid(row=0, column=2, padx=(0, 8))
         notas = list(change.warnings)
         if change.status in (STATUS_IGNORED, STATUS_REJECTED):
             notas.insert(0, change.reason)
-        if notas:
-            ctk.CTkLabel(row, text=" · ".join(notas), font=f.small,
-                         text_color=RED if change.status == STATUS_REJECTED
-                         else AMBER, justify="left", wraplength=760,
-                         anchor="w").grid(row=1, column=0, columnspan=4,
-                                          sticky="w", padx=10, pady=(0, 6))
+        fila = Row(key=change.path, text=detalle,
+                   badge=BADGES.get(change.status),
+                   note=" · ".join(notas),
+                   note_color=RED if change.status == STATUS_REJECTED
+                   else AMBER)
+        if change.writable:
+            fila.check_label = "aplicar"
+            fila.checked = True
+            fila.action_label = "Ver cambios"
+        elif change.deletable:
+            fila.check_label = "borrar"
+            fila.checked = False
+        return fila
+
+    def _on_mark(self, _row: Row) -> None:
+        """Se pulsó una casilla de la lista."""
+        self._sync_buttons()
+
+    def _on_row_action(self, row: Row) -> None:
+        """Se pulsó «Ver cambios» en una fila."""
+        change = self._changes.get(row.key)
+        if change is not None:
+            self._show(change)
 
     def _show(self, change: ZipChange) -> None:
         plan = self.plan
@@ -406,8 +469,11 @@ class ApplyZipDialog(WorkerDialog):
     # ================================================================ #
     def _question(self, plan: ZipPlan, escribir: List[str],
                   borrar: List[str]) -> str:
+        # Por ruta, de una vez: con miles de archivos marcados, buscar cada
+        # uno recorriendo el plan entero sería cuadrático.
+        por_ruta = {change.path: change for change in plan.changes}
         nuevos = sum(1 for ruta in escribir
-                     if plan.find(ruta).status == STATUS_NEW)
+                     if por_ruta[ruta].status == STATUS_NEW)
         cambian = len(escribir) - nuevos
         pregunta = (f"En «{plan.folder.name}» se modificarán {cambian} "
                     f"archivo(s) y se crearán {nuevos}.")
@@ -415,7 +481,7 @@ class ApplyZipDialog(WorkerDialog):
             pregunta += (f"\n\nSe BORRARÁN {len(borrar)} archivo(s) que "
                          "marcaste porque ya no vienen en el zip.")
         sin_publicar = sum(1 for ruta in escribir + borrar
-                           if plan.find(ruta).warnings)
+                           if por_ruta[ruta].warnings)
         if sin_publicar:
             pregunta += (f"\n\n⚠ {sin_publicar} de ellos tienen cambios "
                          "tuyos que nunca se publicaron.")

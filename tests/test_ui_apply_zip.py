@@ -11,6 +11,7 @@ import tests.tkstub as tkstub
 
 tkstub.install()
 
+from tests.test_ui_filelist import click                         # noqa: E402
 from tests.test_ui_headless import HeadlessCase, _load          # noqa: E402
 from tests.test_zipsource import build_zip, item                # noqa: E402
 
@@ -60,8 +61,16 @@ class ApplyZipWindowCase(HeadlessCase):
         return vistos
 
     def shown_text(self, dlg) -> str:
-        return " ".join(str(w.cget("text") or "")
-                        for w in self.widgets(dlg.results))
+        """Lo que enseña la zona de resultados: las notas (etiquetas) y
+        todo el texto de la lista, se vea ahora o haga falta desplazar."""
+        etiquetas = [str(w.cget("text") or "")
+                     for w in self.widgets(dlg.results)]
+        return " ".join(etiquetas + dlg.file_list.texts())
+
+    def show_list(self, dlg) -> None:
+        """Lo que hace Tk al poner la ventana en pantalla: le dice a la
+        lista su ancho (hasta entonces no dibuja nada)."""
+        dlg.file_list.canvas.event("<Configure>", width=760)
 
     def wait(self, dlg) -> None:
         tkstub.Scheduler.pump(lambda: not dlg.running)
@@ -343,11 +352,182 @@ class ApplyingFromTheWindow(ApplyZipWindowCase):
 
 class MoreFromTheWindow(ApplyZipWindowCase):
 
-    def test_with_many_files_only_the_first_rows_are_painted(self):
-        with mock.patch.object(dialog_mod, "MAX_ROWS", 2):
-            dlg = self.drop()
-        self.assertIn("… y 2 más", self.shown_text(dlg))
+    def test_hundreds_of_files_are_all_listed_and_can_all_be_marked(self):
+        """Antes se enseñaban 300 filas como mucho, y el resto «no se
+        podían marcar desde aquí». Ahora están todas, aunque solo se
+        dibujan las que se ven."""
+        for numero in range(400):
+            (self.proj / "viejos").mkdir(exist_ok=True)
+            (self.proj / "viejos" / f"v{numero:03d}.txt").write_text(
+                "x\n", encoding="utf-8")
+        dlg = self.drop()
+        self.show_list(dlg)
+        self.assertEqual(len(dlg.delete_checks), 401)
+        self.assertNotIn("no se pueden marcar", self.shown_text(dlg))
+        self.assertLess(len(dlg.file_list.drawn()), 40)
+        ultima = sorted(dlg.delete_checks)[-1]
+        self.assertEqual(ultima, "viejos/v399.txt")
+        dlg.delete_checks[ultima].set(True)
+        dlg._sync_buttons()
+        self.assertIn("y borrar 1", dlg.btn_apply.cget("text"))
+        self.apply(dlg, answer=False)
+        self.assertIn("BORRARÁN 1", tkstub.Messagebox.calls[-1][1][1])
         dlg.destroy()
+
+    def test_clicking_a_box_marks_it_and_the_button_says_so(self):
+        dlg = self.drop()
+        self.show_list(dlg)
+        click(dlg.file_list, "viejo.js", "box")
+        self.assertTrue(dlg.delete_checks["viejo.js"].get())
+        self.assertIn("Aplicar 3 y borrar 1", dlg.btn_apply.cget("text"))
+        click(dlg.file_list, "app.js", "box")
+        self.assertFalse(dlg.apply_checks["app.js"].get())
+        self.assertIn("Aplicar 2 y borrar 1", dlg.btn_apply.cget("text"))
+        click(dlg.file_list, "viejo.js", "box")
+        self.assertIn("Aplicar 2", dlg.btn_apply.cget("text"))
+        self.assertNotIn("borrar", dlg.btn_apply.cget("text"))
+        dlg.destroy()
+
+    def test_see_changes_from_the_button_of_the_row(self):
+        dlg = self.drop()
+        self.show_list(dlg)
+        click(dlg.file_list, "app.js", "action")
+        vistas = [w for w in self.widgets(self.app)
+                  if isinstance(w, DiffDialog)]
+        self.assertEqual(len(vistas), 1)
+        tkstub.Scheduler.pump(lambda: not vistas[0].running)
+        self.assertIn("+console.log(2)", vistas[0].view.all_text())
+        vistas[0].destroy()
+        dlg.destroy()
+
+    def test_each_row_says_what_it_is(self):
+        dlg = self.drop()
+        filas = {fila.key: fila for fila in dlg.file_list.rows()}
+        self.assertEqual(sorted(filas), ["README.md", "app.js", "nuevo.css",
+                                         "viejo.js"])
+        self.assertEqual(filas["app.js"].badge.text, "cambia")
+        self.assertEqual(filas["app.js"].check_label, "aplicar")
+        self.assertTrue(filas["app.js"].checked)
+        self.assertEqual(filas["app.js"].action_label, "Ver cambios")
+        self.assertIn("(+1 −1)", filas["app.js"].text)
+        self.assertEqual(filas["nuevo.css"].badge.text, "nuevo")
+        self.assertEqual(filas["viejo.js"].badge.text, "no viene")
+        self.assertEqual(filas["viejo.js"].check_label, "borrar")
+        self.assertFalse(filas["viejo.js"].checked)
+        self.assertEqual(filas["viejo.js"].action_label, "")
+        titulos = [t for t in dlg.file_list.texts() if "(" in t and
+                   t.split("(")[0].strip() in ("Cambian", "Nuevos")]
+        self.assertEqual(titulos, ["Cambian  (1)", "Nuevos  (2)"])
+        dlg.destroy()
+
+    def test_warnings_and_reasons_go_under_their_row(self):
+        dlg = self.drop()
+        plan = dlg.plan
+        plan.find("viejo.js").warnings.append(apply_module.UNPUBLISHED)
+        dlg._show_plan(plan, dlg.message)
+        filas = {fila.key: fila for fila in dlg.file_list.rows()}
+        self.assertEqual(filas["viejo.js"].note, apply_module.UNPUBLISHED)
+        self.assertEqual(filas["app.js"].note, "")
+        dlg.destroy()
+
+    def test_reviewing_again_replaces_the_list_and_its_boxes(self):
+        dlg = self.drop()
+        vieja = dlg.delete_checks["viejo.js"]
+        (self.proj / "otro.js").write_text("y\n", encoding="utf-8")
+        dlg._review()
+        self.wait(dlg)
+        self.assertEqual(sorted(dlg.delete_checks), ["otro.js", "viejo.js"])
+        self.assertIsNot(dlg.delete_checks["viejo.js"], vieja)
+        vieja.set(True)
+        self.assertEqual(dlg.marked_for_deletion(), [])
+        dlg.destroy()
+
+    def test_the_list_takes_what_is_left_under_the_cards(self):
+        dlg = self.drop()
+        self.fit(dlg, visible=606)
+        self.assertEqual(dlg.file_list._max_height, 606 - (292 + 34) - 12)
+        dlg.destroy()
+
+    def test_on_a_low_screen_the_list_takes_the_whole_view(self):
+        """Si bajo las tarjetas no caben ni seis filas, la lista ocupa
+        todo el alto visible: al desplazar la ventana una vez, las
+        tarjetas se van y se ve entera."""
+        dlg = self.drop()
+        self.fit(dlg, visible=420)
+        self.assertEqual(dlg.file_list._max_height, 420 - 12)
+        dlg.destroy()
+
+    def test_each_review_fits_the_list_to_the_window(self):
+        dlg = self.drop()
+        self.fit(dlg, visible=606)
+        dlg.file_list.set_max_height(150)
+        dlg._review()
+        self.wait(dlg)
+        tkstub.Scheduler.run_due()
+        self.assertEqual(dlg.file_list._max_height, 606 - (292 + 34) - 12)
+        dlg.destroy()
+
+    def test_resizing_the_window_fits_the_list_again(self):
+        """Con un cuerpo desplazable de verdad (aquí, uno que tiene su
+        lienzo), cambiar el tamaño de la ventana o el de las notas vuelve
+        a ajustar la lista al hueco."""
+        from gitpush_studio.ui import base as base_mod
+        real = base_mod.scrollable
+
+        def con_lienzo(parent, **kw):
+            cuerpo = real(parent, **kw)
+            cuerpo._parent_canvas = tkstub.Canvas(None, height=606)
+            return cuerpo
+        with mock.patch.object(base_mod, "scrollable", con_lienzo):
+            self.app.open_apply_zip()
+        dlg = self.app._dialogs["apply_zip"]
+        dlg.results.winfo_y = lambda: 292
+        dlg.file_list.frame.winfo_y = lambda: 34
+        dlg.body._parent_canvas.event("<Configure>")
+        self.assertEqual(dlg.file_list._max_height, 606 - (292 + 34) - 12)
+        dlg.body._parent_canvas.configure(height=700)
+        dlg.notes_box.event("<Configure>")
+        self.assertEqual(dlg.file_list._max_height, 700 - (292 + 34) - 12)
+        dlg.destroy()
+
+    def test_empty_notes_take_no_room(self):
+        """Un marco vacío de customtkinter pide 200 píxeles de alto: las
+        notas, sin notas, se quedaban con el sitio de la lista y Tk ni la
+        llegaba a poner en la ventana (la lista salía en blanco)."""
+        self.app.open_apply_zip()
+        dlg = self.app._dialogs["apply_zip"]
+        self.assertEqual(dlg.notes_box.cget("height"), 1)
+        dlg.destroy()
+
+    def test_without_a_scrollable_body_the_list_keeps_its_height(self):
+        dlg = self.drop()
+        antes = dlg.file_list._max_height
+        dlg._fit_list_height()
+        self.assertEqual(dlg.file_list._max_height, antes)
+        dlg.destroy()
+
+    def test_a_window_that_cannot_be_measured_is_left_as_it_is(self):
+        dlg = self.drop()
+        antes = dlg.file_list._max_height
+
+        class SinMedidas:
+            def winfo_height(self) -> int:
+                raise tkstub.sys.modules["tkinter"].TclError("destruida")
+        dlg.body._parent_canvas = SinMedidas()
+        dlg._fit_list_height()
+        self.assertEqual(dlg.file_list._max_height, antes)
+        dlg.destroy()
+
+    def fit(self, dlg, visible: int) -> None:
+        """Mide la lista como en una ventana cuyo cuerpo deja ver
+        `visible` píxeles, con las tarjetas ocupando 292 y las notas 34."""
+        class Vista:
+            def winfo_height(self) -> int:
+                return visible
+        dlg.body._parent_canvas = Vista()
+        dlg.results.winfo_y = lambda: 292
+        dlg.file_list.frame.winfo_y = lambda: 34
+        dlg._fit_list_height()
 
     def test_a_busy_window_neither_reviews_nor_applies(self):
         dlg = self.drop()
