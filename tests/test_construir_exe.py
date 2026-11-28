@@ -490,6 +490,136 @@ class RequirementsTests(unittest.TestCase):
                 self.assertEqual(ce.is_interactive(), esperado)
 
 
+class ObsoleteCopiesTests(unittest.TestCase):
+    """`typing`, `enum34` y `pathlib` antiguos: PyInstaller no construye
+    con ellos. Se explica, y solo se desinstalan si se contesta que sí."""
+
+    def found_with(self, instalados: Iterable[str]) -> List[str]:
+        from importlib import metadata
+        instalados = set(instalados)
+        mirados: List[str] = []
+
+        def buscar(nombre: str) -> object:
+            mirados.append(nombre)
+            if nombre not in instalados:
+                raise metadata.PackageNotFoundError(nombre)
+            return object()
+
+        with mock.patch.object(metadata, "distribution", side_effect=buscar):
+            encontrados = ce.obsolete_backports()
+        self.assertEqual(mirados, list(ce.OBSOLETOS))
+        return encontrados
+
+    def test_what_is_found(self):
+        self.assertEqual(self.found_with([]), [])
+        self.assertEqual(self.found_with(["typing"]), ["typing"])
+        self.assertEqual(self.found_with(["pathlib", "enum34", "typing"]),
+                         ["enum34", "typing", "pathlib"])
+
+    def test_the_same_list_as_pyinstaller(self):
+        self.assertEqual(ce.OBSOLETOS, ("enum34", "typing", "pathlib"))
+
+    def test_removed_with_pip_or_with_conda(self):
+        with mock.patch.object(ce, "is_conda", return_value=False):
+            self.assertEqual(ce.uninstall_command(["typing"]),
+                             [sys.executable, "-m", "pip", "uninstall",
+                              "--yes", "typing"])
+        with mock.patch.object(ce, "is_conda", return_value=True):
+            self.assertEqual(ce.uninstall_command(["typing", "enum34"]),
+                             ["conda", "remove", "--yes", "typing",
+                              "enum34"])
+
+    def test_a_conda_python_is_recognised(self):
+        carpeta = Path(tempfile.mkdtemp(prefix="conda-"))
+        self.addCleanup(shutil.rmtree, str(carpeta), True)
+        with mock.patch.object(ce.sys, "prefix", str(carpeta)), \
+                mock.patch.object(ce.sys, "base_prefix", str(carpeta)):
+            self.assertFalse(ce.is_conda())
+            (carpeta / "conda-meta").mkdir()
+            self.assertTrue(ce.is_conda())
+
+    def ensure(self, obsoletos: List[str], respuesta: Optional[str] = None,
+               interactivo: bool = True, codigo_pip: int = 0,
+               conda: bool = False) -> SimpleNamespace:
+        preguntas: List[str] = []
+        impreso: List[str] = []
+
+        def leer(pregunta: str) -> str:
+            preguntas.append(pregunta)
+            if respuesta is None:
+                raise EOFError
+            return respuesta
+
+        def escribir(*partes: object, **_opciones: object) -> None:
+            impreso.append(" ".join(str(parte) for parte in partes))
+
+        with mock.patch.object(ce, "obsolete_backports",
+                               return_value=list(obsoletos)), \
+                mock.patch.object(ce, "is_conda", return_value=conda), \
+                mock.patch.object(ce, "is_interactive",
+                                  return_value=interactivo), \
+                mock.patch.object(ce.subprocess, "run",
+                                  return_value=mock.Mock(
+                                      returncode=codigo_pip)) as ejecutar, \
+                mock.patch("builtins.print", side_effect=escribir):
+            listo = ce.ensure_no_obsolete(leer)
+        return SimpleNamespace(listo=listo, preguntas=preguntas,
+                               ejecutar=ejecutar,
+                               impreso="\n".join(impreso))
+
+    def test_nothing_old_asks_nothing(self):
+        hecho = self.ensure([])
+        self.assertTrue(hecho.listo)
+        self.assertEqual(hecho.preguntas, [])
+        hecho.ejecutar.assert_not_called()
+        self.assertEqual(hecho.impreso, "")
+
+    def test_removed_only_after_a_yes(self):
+        hecho = self.ensure(["typing"], "s")
+        self.assertTrue(hecho.listo)
+        self.assertEqual(hecho.preguntas, ["¿Lo desinstalo ahora? (s/n) "])
+        hecho.ejecutar.assert_called_once_with(
+            [sys.executable, "-m", "pip", "uninstall", "--yes", "typing"])
+        self.assertIn("«typing»", hecho.impreso)
+        self.assertIn("ya trae de serie", hecho.impreso)
+
+    def test_several_are_asked_together(self):
+        hecho = self.ensure(["enum34", "typing"], "sí")
+        self.assertEqual(hecho.preguntas, ["¿Los desinstalo ahora? (s/n) "])
+        self.assertIn("«enum34», «typing»", hecho.impreso)
+        hecho.ejecutar.assert_called_once()
+
+    def test_a_no_removes_nothing_and_says_how(self):
+        hecho = self.ensure(["typing"], "n")
+        self.assertFalse(hecho.listo)
+        hecho.ejecutar.assert_not_called()
+        self.assertIn("pip uninstall --yes typing", hecho.impreso)
+
+    def test_a_closed_input_removes_nothing(self):
+        hecho = self.ensure(["typing"], None)
+        self.assertFalse(hecho.listo)
+        hecho.ejecutar.assert_not_called()
+
+    def test_without_anyone_in_front_it_does_not_ask(self):
+        hecho = self.ensure(["typing"], "s", interactivo=False)
+        self.assertFalse(hecho.listo)
+        self.assertEqual(hecho.preguntas, [])
+        hecho.ejecutar.assert_not_called()
+
+    def test_with_conda_it_only_says_how(self):
+        hecho = self.ensure(["typing"], "s", conda=True)
+        self.assertFalse(hecho.listo)
+        self.assertEqual(hecho.preguntas, [])
+        hecho.ejecutar.assert_not_called()
+        self.assertIn("conda remove --yes typing", hecho.impreso)
+
+    def test_a_failed_removal(self):
+        hecho = self.ensure(["typing"], "s", codigo_pip=1)
+        self.assertFalse(hecho.listo)
+        self.assertIn("No se pudo desinstalar", hecho.impreso)
+        self.assertIn("pip uninstall --yes typing", hecho.impreso)
+
+
 # ---------------------------------------------------------------------- #
 #  La consola                                                             #
 # ---------------------------------------------------------------------- #
@@ -693,7 +823,8 @@ class MainTests(unittest.TestCase):
     def run_main(self, argv: Iterable[str] = (), codigo: int = 0,
                  sistema: str = ce.LINUX, doble_clic: bool = False,
                  faltan: Iterable[str] = (), respuestas: Iterable[str] = (),
-                 error: Optional[BaseException] = None) -> SimpleNamespace:
+                 error: Optional[BaseException] = None,
+                 obsoletos: Iterable[str] = ()) -> SimpleNamespace:
         preguntas: List[str] = []
         pendientes = list(respuestas)
         impreso: List[str] = []
@@ -713,6 +844,9 @@ class MainTests(unittest.TestCase):
                        return_value=doble_clic)
             self.patch(pila, ce, "missing_requirements",
                        return_value=list(faltan))
+            self.patch(pila, ce, "obsolete_backports",
+                       return_value=list(obsoletos))
+            self.patch(pila, ce, "is_conda", return_value=False)
             self.patch(pila, ce, "is_interactive", return_value=True)
             preparar = self.patch(pila, ce, "prepare_output_folders")
             ejecutar = self.patch(pila, ce.subprocess, "run",
@@ -784,6 +918,37 @@ class MainTests(unittest.TestCase):
         self.assertEqual(len(llamadas), 2)
         self.assertEqual(llamadas[0], mock.call(ce.pip_command(faltan)))
         self.assertEqual(llamadas[1].args[0], ce.orden(False, ce.LINUX))
+
+    def test_an_old_copy_declined_builds_nothing(self):
+        hecho = self.run_main(obsoletos=["typing"], respuestas=["n"])
+        self.assertEqual(hecho.resultado, 1)
+        hecho.ejecutar.assert_not_called()
+        hecho.preparar.assert_not_called()
+        self.assertIn("pip uninstall --yes typing", hecho.impreso)
+
+    def test_an_old_copy_removed_then_builds(self):
+        hecho = self.run_main(obsoletos=["typing"], respuestas=["s"])
+        self.assertEqual(hecho.resultado, 0)
+        llamadas = hecho.ejecutar.call_args_list
+        self.assertEqual(len(llamadas), 2)
+        self.assertEqual(llamadas[0],
+                         mock.call(ce.uninstall_command(["typing"])))
+        self.assertEqual(llamadas[1].args[0], ce.orden(False, ce.LINUX))
+
+    def test_missing_and_old_copies_are_asked_one_after_the_other(self):
+        hecho = self.run_main(faltan=["pyinstaller"], obsoletos=["typing"],
+                              respuestas=["s", "s"])
+        self.assertEqual(hecho.resultado, 0)
+        self.assertEqual(hecho.preguntas, ["¿Lo instalo ahora? (s/n) ",
+                                           "¿Lo desinstalo ahora? (s/n) "])
+        self.assertEqual(len(hecho.ejecutar.call_args_list), 3)
+
+    def test_double_click_waits_after_an_old_copy_is_declined(self):
+        hecho = self.run_main(doble_clic=True, obsoletos=["typing"],
+                              respuestas=["n"])
+        self.assertEqual(hecho.resultado, 1)
+        self.assertEqual(hecho.preguntas, ["¿Lo desinstalo ahora? (s/n) ",
+                                           ce.PREGUNTA_ENTER])
 
     def test_double_click_opens_the_folder_and_waits(self):
         hecho = self.run_main(doble_clic=True)
@@ -867,13 +1032,17 @@ class ScriptTests(TemporaryFolderTest):
     def run_script(self, *argumentos: str, codificacion: Optional[str] = None,
                    script: Optional[Path] = None
                    ) -> subprocess.CompletedProcess:
+        """Con `-S`: sin el site-packages de este equipo, para que lo que
+        tenga instalado quien ejecuta las pruebas (un `typing` antiguo,
+        por ejemplo) no cambie el resultado. Lo de mentira llega por
+        PYTHONPATH, que `-S` no quita."""
         entorno = dict(os.environ, PYTHONPATH=str(self.falsos))
         entorno.pop("PYTHONUTF8", None)
         entorno.pop("PYTHONIOENCODING", None)
         if codificacion is not None:
             entorno["PYTHONIOENCODING"] = codificacion
         return subprocess.run(
-            [sys.executable, str(script or self.script), *argumentos],
+            [sys.executable, "-S", str(script or self.script), *argumentos],
             cwd=str(self.tmp), env=entorno, stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
 
@@ -908,6 +1077,24 @@ class ScriptTests(TemporaryFolderTest):
         self.assertEqual(hecho.returncode, 0, hecho.stderr)
         self.assertIn("? Programa construido: ",
                       hecho.stdout.decode("cp1252"))
+
+    def test_an_old_typing_stops_it_before_pyinstaller(self):
+        """Lo que le pasó a un Python 3.14 de verdad: un `typing` antiguo
+        instalado. Aquí, uno de mentira (solo su ficha de paquete), que
+        `importlib.metadata` encuentra igual que el de verdad."""
+        ficha = self.falsos / "typing-3.7.4.3.dist-info"
+        ficha.mkdir()
+        (ficha / "METADATA").write_text(
+            "Metadata-Version: 2.1\nName: typing\nVersion: 3.7.4.3\n",
+            encoding="utf-8")
+        hecho = self.run_script()
+        salida = hecho.stdout.decode("utf-8", "replace")
+        self.assertEqual(hecho.returncode, 1, hecho.stderr)
+        self.assertIn("«typing»", salida)
+        self.assertIn("uninstall --yes typing", salida)
+        self.assertNotIn("PyInstaller de mentira", salida)
+        self.assertTrue(ficha.is_dir())
+        self.assertFalse((self.tmp / "dist").exists())
 
     def test_help(self):
         hecho = self.run_script("--help")

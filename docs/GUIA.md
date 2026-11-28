@@ -375,6 +375,11 @@ versión).
   pregunta; solo lo instala con un «sí», y con el mismo Python que va a construir
   (`python -m pip install …`). Sin nadie delante que pueda contestar, no pregunta: escribe la
   orden.
+- **Y lo que estorba**: si ese Python tiene instalada una copia antigua de un módulo que ya trae
+  de serie (`typing`, `enum34` o `pathlib`, la misma lista que PyInstaller), lo explica y se
+  ofrece a desinstalarla (`python -m pip uninstall --yes …`), también solo con un «sí». Python no
+  usa esas copias, porque carga siempre las suyas, pero PyInstaller se niega a construir mientras
+  estén. En un Python de conda solo dice la orden de conda.
 - **Qué toca**: `dist/` (el programa y el archivo para subir) y `build/` (el trabajo de
   PyInstaller y su receta `.spec`), cada una con un `.gitignore` que deja fuera de Git todo lo
   suyo. Al reconstruir, PyInstaller sustituye lo que dejó la vez anterior (`dist/GitPush Studio`
@@ -448,12 +453,13 @@ cuentan como detectadas. Las 87 que quedan la pasan, también contra las pruebas
 Las dos herramientas trabajan sobre **copias** del proyecto en carpetas temporales: tu
 carpeta solo se lee.
 
-Resultado del lote escrito a mano con esta versión: **387 de 387 mutaciones detectadas**
+Resultado del lote escrito a mano con esta versión: **388 de 388 mutaciones detectadas**
 (`tools/mutaciones_seguridad.json`:
 copias de seguridad, borrado verificado, traer cambios, restaurar, publicar, vista previa, el
 TXT, el lector, la revisión de secretos, la red, las descargas y qué proyectos del lote
 están marcados para publicarse, el token, aplicar un zip, la ventana de la revisión de
-seguridad, la torre de control, construir el programa y las listas largas). Las 5 de la
+seguridad, la torre de control, construir el programa y las listas largas). La de la 3.9.4
+defiende que construir el programa no desinstale nada de tu Python sin un «sí». Las 5 de la
 3.9.3 defienden que, al revisar con cada carpeta leída una sola vez, un nombre con otras
 mayúsculas no cuente como el mismo archivo, lo leído de una carpeta no se use para otra y una
 ruta que sale del proyecto no pase la comprobación del sitio real; y que en la lista nueva
@@ -707,8 +713,8 @@ tools/
 ├── crear_icono.py       dibuja el icono (PNG, ICO e ICNS escritos a mano)
 └── construir_exe.py     el programa sin Python (PyInstaller) para Windows, macOS o Linux, en
                          dist/ y build/ (fuera de Git) y, con --paquete, el archivo que se
-                         adjunta a la versión. Con doble clic dice lo que falta, abre la
-                         carpeta del programa y no se cierra sin dejar leer
+                         adjunta a la versión. Con doble clic dice lo que falta (y lo que
+                         estorba), abre la carpeta del programa y no se cierra sin dejar leer
 .github/workflows/pruebas.yml       las pruebas en Windows y Linux, con cada cambio
 .github/workflows/binarios.yml      el programa para Windows, macOS y Linux al publicar una
                                     etiqueta «v…», cada uno si las pruebas pasan en su sistema
@@ -716,7 +722,7 @@ docs/GUIA.md             esta guía
 docs/capturas/           las capturas del README (la aplicación de verdad, con proyectos de prueba)
 CHANGELOG.md             lo que cambia en cada versión
 GitPushStudio.pyw        doble clic para abrir la aplicación (sin consola; .py: con consola)
-tests/                   2179 pruebas; las de seguridad comparan FOTOS completas de
+tests/                   2196 pruebas; las de seguridad comparan FOTOS completas de
                          carpeta y remoto antes/después (nada cambia fuera de lo aprobado).
                          No dependen de la configuración de git del equipo (`__init__.py`)
 ├── test_git_faults.py   cada orden de git de cada operación falla una vez: no se pierde

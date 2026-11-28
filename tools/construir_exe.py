@@ -5,8 +5,11 @@ y «GitPush Studio» en Linux.
 
 Lo más fácil: doble clic en este archivo. Si falta PyInstaller o
 customtkinter, lo dice y se ofrece a instalarlos (solo si contestas que
-sí). Al terminar abre la carpeta con el programa construido, señalado
-para abrirlo con doble clic. Y en Windows la ventana espera a que pulses
+sí). Si tu Python tiene instalada alguna copia antigua de un módulo que
+ya trae de serie (`typing`, `enum34` o `pathlib`), con la que PyInstaller
+se niega a construir, lo explica y se ofrece a desinstalarla (también
+solo si contestas que sí). Al terminar abre la carpeta con el programa
+construido, señalado para abrirlo con doble clic. Y en Windows la ventana espera a que pulses
 Enter antes de cerrarse, también si algo falla, para que se pueda leer
 qué pasó (antes se cerraba sola sin dejar leer nada).
 
@@ -112,6 +115,11 @@ REQUISITOS: Tuple[Tuple[str, str], ...] = (("pyinstaller", "PyInstaller"),
                                            ("customtkinter", "customtkinter"))
 # Las respuestas que cuentan como «sí».
 SI = ("s", "si", "sí", "y", "yes")
+# Copias antiguas de módulos que hoy trae Python de serie (eran para
+# Python 2 y para los primeros Python 3) que a veces quedan instaladas de
+# algún proyecto viejo. Python usa siempre los suyos y no las toca, pero
+# PyInstaller se niega a construir mientras estén: es su misma lista.
+OBSOLETOS: Tuple[str, ...] = ("enum34", "typing", "pathlib")
 
 # El lanzador de Python en Windows. Python mismo es todo lo que empieza
 # por «python»: «python.exe», «pythonw.exe», «python3.12.exe»…
@@ -342,6 +350,69 @@ def ensure_requirements(read: Callable[[str], str] = input) -> bool:
     return False
 
 
+def obsolete_backports() -> List[str]:
+    """Las copias antiguas de OBSOLETOS que tiene instaladas este Python
+    ([] si ninguna). Solo mira si están: no las importa."""
+    from importlib.metadata import PackageNotFoundError, distribution
+    encontradas: List[str] = []
+    for nombre in OBSOLETOS:
+        try:
+            distribution(nombre)
+        except PackageNotFoundError:
+            continue
+        encontradas.append(nombre)
+    return encontradas
+
+
+def is_conda() -> bool:
+    """¿Es un Python de conda (Anaconda, Miniconda)? Allí los paquetes se
+    quitan con conda, no con pip."""
+    for prefijo in (sys.prefix, sys.base_prefix):
+        if os.path.isdir(os.path.join(prefijo, "conda-meta")):
+            return True
+    return False
+
+
+def uninstall_command(packages: Sequence[str]) -> List[str]:
+    """La orden que los desinstala de ESTE Python, sin volver a preguntar
+    (cuando la ejecuta este archivo, ya ha preguntado él)."""
+    if is_conda():
+        return ["conda", "remove", "--yes", *packages]
+    return [sys.executable, "-m", "pip", "uninstall", "--yes", *packages]
+
+
+def ensure_no_obsolete(read: Callable[[str], str] = input) -> bool:
+    """Comprueba que no hay copias antiguas de OBSOLETOS. Si hay alguna,
+    explica por qué estorba y, si hay alguien delante, se ofrece a
+    desinstalarla: solo lo hace si contesta que sí. En conda solo dice la
+    orden (conda puede no estar a mano desde aquí). Devuelve True si ya se
+    puede construir."""
+    obsoletos = obsolete_backports()
+    if not obsoletos:
+        return True
+    nombres = ", ".join(f"«{nombre}»" for nombre in obsoletos)
+    if len(obsoletos) == 1:
+        print(f"Este Python tiene instalado {nombres}, una copia antigua "
+              "de un módulo que Python ya trae de serie.")
+        pregunta = "¿Lo desinstalo ahora? (s/n) "
+    else:
+        print(f"Este Python tiene instalados {nombres}, copias antiguas de "
+              "módulos que Python ya trae de serie.")
+        pregunta = "¿Los desinstalo ahora? (s/n) "
+    print("Python usa siempre los suyos, así que eso no lo usa nada; pero "
+          "PyInstaller no construye mientras esté instalado.")
+    quitar = uninstall_command(obsoletos)
+    if not is_conda() and is_interactive() and ask_yes(pregunta, read):
+        if subprocess.run(quitar).returncode == 0:
+            return True
+        print("✖ No se pudo desinstalar. Prueba tú en una terminal:")
+    else:
+        print("Se desinstala en una terminal con:")
+    print(f"    {shown(quitar)}")
+    print("y luego vuelve a construir.")
+    return False
+
+
 # ------------------------------------------------------------------ #
 #  La consola                                                         #
 # ------------------------------------------------------------------ #
@@ -484,6 +555,8 @@ def build(argv: Optional[List[str]], double_click: bool = False,
         print(f"✖ {error}")
         return 2
     if not ensure_requirements(read):
+        return 1
+    if not ensure_no_obsolete(read):
         return 1
     prepare_output_folders()
     print(f"Construyendo {NOMBRE} para {NOMBRES_SISTEMA[sistema]}: tarda un "

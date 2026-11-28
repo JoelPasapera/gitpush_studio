@@ -7,10 +7,10 @@
 </p>
 
 <p align="center">
-  <img alt="Versión 3.9.3" src="https://img.shields.io/badge/versi%C3%B3n-3.9.3-1f6feb">
+  <img alt="Versión 3.9.4" src="https://img.shields.io/badge/versi%C3%B3n-3.9.4-1f6feb">
   <img alt="Python 3.9 o superior" src="https://img.shields.io/badge/Python-3.9%2B-3776AB?logo=python&amp;logoColor=white">
   <img alt="Windows, macOS y Linux" src="https://img.shields.io/badge/escritorio-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-6e7781">
-  <img alt="2179 pruebas automáticas" src="https://img.shields.io/badge/pruebas-2179-2ea44f">
+  <img alt="2196 pruebas automáticas" src="https://img.shields.io/badge/pruebas-2196-2ea44f">
 </p>
 
 <p align="center">
@@ -266,7 +266,7 @@ Studio analizándose a sí mismo:
 
 ## Calidad
 
-- **2179 pruebas automáticas** que se ejecutan con cada cambio en Windows y en Linux, con Python
+- **2196 pruebas automáticas** que se ejecutan con cada cambio en Windows y en Linux, con Python
   3.9 y con el más reciente, y con la configuración de git de un equipo recién instalado y con
   la de Git para Windows.
 - Las pruebas de seguridad comparan una **foto completa de la carpeta y del remoto** antes y
@@ -274,7 +274,7 @@ Studio analizándose a sí mismo:
 - **Pruebas de mutación**: el código que borra, sobrescribe o decide qué se publica se rompe a
   propósito, rotura a rotura, para comprobar que alguna prueba lo nota. De las 3103 roturas
   automáticas se detectan 3016; las 87 restantes no cambian nada (cada una con su motivo
-  escrito) y ninguna pasa desapercibida. Las 387 escritas a mano, también detectadas.
+  escrito) y ninguna pasa desapercibida. Las 388 escritas a mano, también detectadas.
 - Esas zonas delicadas (24 archivos) se exigen **ejecutadas enteras** por las pruebas, y un
   fuzzing propio ataca todo lo que lee datos de fuera.
 
@@ -324,13 +324,13 @@ python -m gitpush_studio.cli tower                            # la torre de cont
 
 Todas las órdenes y sus opciones, en la [guía detallada](docs/GUIA.md#ejecutar-y-comprobar).
 
-## Novedades de la 3.9.3
+## Novedades de la 3.9.4
 
-**«Aplicar zip» ya no se congela al revisar.** Con unos 350 archivos en la lista, la ventana se
-quedaba parada 4 o 5 segundos; ahora la lista aparece en unas centésimas, porque solo se dibujan
-las filas que se ven. Y se pueden marcar todas (antes, de la 300 en adelante no). Lo mismo en
-«📥 Aplicar TXT». Lo de cada versión (como construir el programa con doble clic de la 3.9.2), en
-el [historial de cambios](CHANGELOG.md).
+**Construir el programa ya no se para por un `typing` antiguo.** Si tu Python tiene instalada una
+copia antigua de un módulo que ya trae de serie (`typing`, `enum34` o `pathlib`), PyInstaller se
+negaba a construir con un error en inglés. Ahora `tools/construir_exe.py` lo detecta antes de
+empezar, explica qué es y se ofrece a desinstalarla, solo si contestas que sí. Lo de cada versión
+(como «Aplicar zip» sin esperas de la 3.9.3), en el [historial de cambios](CHANGELOG.md).
 
 ## Documentación
 

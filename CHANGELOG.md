@@ -4,6 +4,31 @@ Lo que cambia en cada versión de GitPush Studio, de la más reciente a la más 
 hace la aplicación hoy está en el [README](README.md); cómo funciona por dentro, en la
 [guía detallada](docs/GUIA.md).
 
+## Qué cambia en 3.9.4
+
+**Construir el programa ya no se para por un `typing` antiguo.**
+
+- Al construir con doble clic en `tools/construir_exe.py` con un Python 3.14, PyInstaller se
+  negó a seguir: «The 'typing' package is an obsolete backport of a standard library package and
+  is incompatible with PyInstaller». Ese Python tenía instalado `typing`, una copia antigua (de
+  cuando Python aún no lo traía) de un módulo que hoy viene de serie. Python usa siempre el suyo,
+  así que esa copia no la usa nada, pero PyInstaller no construye mientras esté instalada. Lo
+  mismo pasa con `enum34` y `pathlib`.
+- Ahora `construir_exe.py` lo comprueba antes de empezar (con la misma lista que PyInstaller),
+  explica en español qué es y por qué estorba, y se ofrece a desinstalarla con el mismo Python
+  que va a construir. Solo lo hace si contestas que sí; sin nadie delante que pueda contestar (en
+  GitHub), no pregunta y escribe la orden. En un Python de conda solo dice la orden de conda
+  (`conda remove`), porque desde aquí conda puede no estar a mano.
+- Probado con un `typing` 3.7.4.1 de verdad, instalado donde lo deja pip (detrás de la
+  biblioteca estándar, como en el Python donde falló), y el PyInstaller de verdad: lo detecta, lo
+  desinstala tras el «sí» y construye el programa.
+- Pruebas nuevas en `tests/test_construir_exe.py` (de 77 a 94): lo que encuentra, la orden de pip
+  o de conda, que sin un «sí» no se desinstala nada, y el archivo ejecutado de verdad con un
+  `typing` antiguo de mentira (solo su ficha de paquete), que se para antes de llamar a
+  PyInstaller. Las pruebas que ejecutan el archivo de verdad lo hacen ahora sin el site-packages
+  del equipo (`python -S`): lo que tenga instalado quien las ejecuta no cambia el resultado. Y 1
+  mutación nueva en el lote escrito a mano (388).
+
 ## Qué cambia en 3.9.3
 
 **«Aplicar zip» ya no se congela al revisar.**

@@ -4208,5 +4208,15 @@
    "tests.test_ui_filelist",
    "tests.test_listlayout"
   ]
+ },
+ {
+  "file": "tools/construir_exe.py",
+  "old": "    if not is_conda() and is_interactive() and ask_yes(pregunta, read):\n",
+  "new": "    if not is_conda() and is_interactive():\n",
+  "desc": "construir: desinstala una copia antigua sin esperar a que se conteste que sí",
+  "tests": [
+   "-f",
+   "tests.test_construir_exe"
+  ]
  }
 ]
