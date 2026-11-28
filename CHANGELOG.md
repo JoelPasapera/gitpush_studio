@@ -4,6 +4,81 @@ Lo que cambia en cada versión de GitPush Studio, de la más reciente a la más 
 hace la aplicación hoy está en el [README](README.md); cómo funciona por dentro, en la
 [guía detallada](docs/GUIA.md).
 
+## Qué cambia en 3.9.1
+
+**El programa listo para Windows, macOS y Linux** en cada versión publicada.
+
+- El flujo de GitHub que hacía el `.exe` de Windows (`windows-exe.yml`) pasa a ser
+  `binarios.yml` y hace los tres: `GitPush-Studio-windows.zip` (con «GitPush Studio.exe»),
+  `GitPush-Studio-macos.zip` (con «GitPush Studio.app») y `GitPush-Studio-linux.tar.gz`. Se
+  lanza al publicar una etiqueta `v…` (también con «🏷 Publicar versión») y adjunta los tres a
+  esa versión. Cada programa solo se construye si antes pasan las pruebas en su sistema, y los
+  tres se adjuntan juntos al final, o ninguno. El de Linux se hace en Ubuntu 22.04 para que
+  arranque también en las distribuciones de esa época, no solo en las más nuevas; el de macOS,
+  en un Mac con chip de Apple (M1 o posterior), y es para esos Mac.
+- `tools/construir_exe.py` sirve para los tres sistemas: elige el icono de cada uno, no deja
+  pedir un archivo único en macOS (allí lo que se abre es la `.app`) y, con `--paquete`, deja
+  hecho el archivo que se sube (la `.app` de macOS, con `ditto`, que conserva sus enlaces
+  internos; la carpeta de Linux, con sus permisos de ejecución).
+- **El binario ya no se cierra nada más abrirse** cuando se construye con el Python de algunas
+  distribuciones de Linux: PyInstaller metía `pkg_resources`, que el programa no usa y que allí
+  viene sin sus dependencias. Ahora se deja fuera. Probado construyendo el de Linux, sacándolo
+  de su `.tar.gz` y abriéndolo: arranca y enseña la ventana.
+- El icono de macOS (`gitpush.icns`), dibujado como los demás por `tools/crear_icono.py`, sin
+  librerías: un archivo ICNS escrito a mano con las imágenes PNG de 16 a 512 píxeles.
+- Pruebas nuevas en `tests/test_construir_exe.py`: la orden de PyInstaller en cada sistema, el
+  archivo que se sube (con carpetas de mentira), y que el flujo construye los tres, solo después
+  de las pruebas y con permiso de escritura solo donde hace falta. Y en `test_desktop_extras.py`,
+  que el `.icns` es válido.
+
+## Qué cambia en 3.9.0
+
+**Torre de control**: todos tus proyectos en una sola pantalla.
+
+- «🗼 Torre de control…», la primera herramienta de la barra lateral: una fila por proyecto (los
+  perfiles guardados y las carpetas de «Publicar varias carpetas» sin perfil, cada carpeta una
+  sola vez) y cinco columnas: **Sin subir** (archivos que aún no están en GitHub), **GitHub** (si
+  va por delante, si tu carpeta tiene commits por subir, o las dos cosas), **Web** (si la web
+  de GitHub Pages responde, o si su última publicación falló), **Pruebas** (cómo acabó lo
+  último de GitHub Actions en la rama) y **Secretos** (lo que la revisión de seguridad
+  marcaría al publicar). Arriba, el resumen; cada celda se rellena en cuanto llega su
+  resultado.
+- Pulsar una celda explica abajo qué pasa y qué hacer, con el enlace para verlo en el
+  navegador (la web, la ejecución que falló, el repositorio). «Abrir» carga el proyecto en el
+  formulario. «Actualizar» vuelve a mirar (y recoge los perfiles nuevos); «Detener» no empieza
+  nada más.
+- **Solo mira, no cambia nada.** `git status` va con `--no-optional-locks` (uno normal reescribe
+  el índice de tu carpeta en cuanto un archivo cambia de fecha), GitHub se consulta con
+  `ls-remote` en vez de `fetch` y a la API solo se le hacen peticiones GET. No se abre ninguna
+  ventana de credenciales, el token solo viaja si el perfil lo usa (y solo a github.com), y lo
+  que no se puede saber se dice («Sin acceso», «Sin conexión») en vez de darlo por bueno.
+- En la terminal: `python -m gitpush_studio.cli tower [--offline]`, que sale con 1 si algo
+  merece atención (para usarlo en un script).
+- Pruebas nuevas: `tests/test_tower.py` (con repositorios de verdad y la API de GitHub
+  simulada, y una foto completa —contenido, fecha y permisos de cada archivo— de la carpeta,
+  su `.git` y el remoto antes y después de todas las comprobaciones) y `tests/test_ui_tower.py`
+  (la ventana y la terminal). Entre las dos ejecutan todas las líneas de los dos módulos
+  nuevos. Y 7 mutaciones más en el lote escrito a mano (378, todas detectadas) para lo que hace
+  que la torre solo mire.
+
+## Qué cambia en 3.8.2
+
+**Marcar o desmarcar todos los avisos de una vez** en la revisión de seguridad.
+
+- Cada grupo de la revisión («Archivos grandes», «Posibles secretos») lleva, si tiene más de
+  un aviso, los botones «Marcar todos» y «Desmarcar todos». Solo tocan las casillas de su
+  grupo: decidir sobre los secretos no cambia los archivos grandes. Con veinte avisos ya no
+  hace falta ir casilla a casilla.
+- El título de cada grupo dice cuántos tiene marcados («marcados: 3 de 4») y se pone al día
+  con cada casilla. El botón que ahora no haría nada (todo marcado, o nada) se ve apagado, con
+  el texto tenue: el gris de siempre de esos botones casi no se distinguía del de uno apagado.
+- El aviso de arriba ya no dice «1 de ellas parecen ejemplos»: con uno solo, «Una parece un
+  ejemplo y viene sin marcar». Y al solo analizar («🛡 Analizar»), donde no está «Continuar
+  igualmente», ya no pide pulsarlo: dice que se deje sin marcar.
+- Pruebas nuevas (`tests/test_ui_review.py`) y tres mutaciones más en el lote escrito a mano
+  (371, todas detectadas): que «Marcar todos» marque de verdad, que «Desmarcar todos»
+  desmarque y que lo marcado llegue a la respuesta de la ventana.
+
 ## Qué cambia en 3.8.1
 
 **El README enseña la aplicación**: capturas, cómo abrirla y cómo se usa.

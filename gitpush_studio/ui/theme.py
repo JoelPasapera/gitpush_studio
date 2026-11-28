@@ -12,6 +12,7 @@ INPUT   = "#0d1117"   # fondo de campos
 BORDER  = "#30363d"   # bordes
 TEXT    = "#e6edf3"   # texto principal
 MUTED   = "#8b949e"   # texto secundario
+FAINT   = "#484f58"   # texto de un botón apagado (ahora no haría nada)
 GREEN   = "#238636"   # acción principal (como el botón de GitHub)
 GREEN_H = "#2ea043"
 GREEN_T = "#3fb950"   # texto «ok»

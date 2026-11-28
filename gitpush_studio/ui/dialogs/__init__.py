@@ -19,11 +19,13 @@ from .release import ReleaseDialog
 from .remote import RemoteDialog
 from .review import ReviewDialog
 from .sync import SyncDialog
+from .tower import ControlTowerDialog
 from .why import WhyDialog
 
 __all__ = ["AnalyticsDialog", "ApplyTxtDialog", "ApplyZipDialog",
            "BatchPublishDialog", "BranchDialog",
            "BulkCloneDialog", "CloneDialog", "ConsolidateDialog",
+           "ControlTowerDialog",
            "CreateRepoDialog", "HistoryDialog", "HistoryScanDialog",
            "IssuesTxtDialog",
            "PagesDialog", "PreviewDialog", "ReleaseDialog", "RemoteDialog",

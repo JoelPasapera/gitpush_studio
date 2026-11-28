@@ -42,6 +42,7 @@ POLL_MS = 80
 # herramienta esté explicada en la ayuda de la consola: añadir una obliga
 # a documentarla.
 SIDEBAR_TOOLS = (
+    ("🗼  Torre de control…", "open_tower"),
     ("🚀🚀 Publicar varias carpetas…", "open_batch"),
     ("⬇⬆ Traer cambios de GitHub…", "open_sync"),
     ("⏪  Versiones…", "open_history"),

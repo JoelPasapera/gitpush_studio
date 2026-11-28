@@ -250,6 +250,34 @@ class IconTests(unittest.TestCase):
             raw = zlib.decompress(png[41:41 + idat_length])
             self.assertEqual(len(raw), size * (size * 4 + 1))
 
+    def test_the_icns_holds_valid_pngs(self):
+        """El icono de la aplicación de macOS: «icns», la longitud total y
+        una imagen PNG de cada tamaño, con el tipo que macOS espera."""
+        data = (RAIZ / "gitpush_studio" / "assets" /
+                "gitpush.icns").read_bytes()
+        self.assertEqual(data[:4], b"icns")
+        self.assertEqual(struct.unpack(">I", data[4:8])[0], len(data))
+        vistos = []
+        posicion = 8
+        while posicion < len(data):
+            tipo = data[posicion:posicion + 4].decode("ascii")
+            longitud = struct.unpack(">I", data[posicion + 4:
+                                                posicion + 8])[0]
+            png = data[posicion + 8:posicion + longitud]
+            self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"), tipo)
+            ancho, alto = struct.unpack(">II", png[16:24])
+            self.assertEqual(ancho, alto)
+            vistos.append((tipo, ancho))
+            posicion += longitud
+        self.assertEqual(posicion, len(data))
+        self.assertEqual(vistos, list(crear_icono.ICNS_TYPES))
+
+    def test_icns_format(self):
+        datos = crear_icono.icns([("ic07", b"PNG1"), ("ic08", b"PNG22")])
+        self.assertEqual(datos, b"icns" + (8 + 12 + 13).to_bytes(4, "big")
+                         + b"ic07" + (12).to_bytes(4, "big") + b"PNG1"
+                         + b"ic08" + (13).to_bytes(4, "big") + b"PNG22")
+
     def test_the_drawing(self):
         self.assertTrue(crear_icono.inside_arrow(0.5, 0.3))
         self.assertTrue(crear_icono.inside_arrow(0.5, 0.8))

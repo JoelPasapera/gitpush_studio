@@ -1,0 +1,633 @@
+# Guía detallada
+
+Cómo funciona GitPush Studio por dentro: qué garantiza cada operación y por qué. Para empezar
+a usarla, el [README](../README.md); lo que cambió en cada versión, el [historial de cambios](../CHANGELOG.md).
+
+- [Ejecutar y comprobar](#ejecutar-y-comprobar)
+- [Flujo local ↔ GitHub](#flujo-local--github)
+- [Revisión de seguridad](#revisión-de-seguridad)
+- [Analizar proyecto (📊)](#analizar-proyecto-)
+- [Registro de diagnóstico (🩺)](#registro-de-diagnóstico-)
+- [Publicación múltiple](#publicación-múltiple)
+- [Lo que no se publica, sin .gitignore](#lo-que-no-se-publica-sin-gitignore)
+- [Cómo se sabe que las pruebas sirven (pruebas de mutación)](#cómo-se-sabe-que-las-pruebas-sirven-pruebas-de-mutación)
+- [Mapa del código](#mapa-del-código)
+
+## Ejecutar y comprobar
+
+Desde la carpeta del proyecto (la que tiene `GitPushStudio.pyw` y la carpeta `gitpush_studio/`):
+
+```
+pip install customtkinter          # solo para la interfaz gráfica
+python -m gitpush_studio           # interfaz
+python -m unittest discover -s tests -t . -v
+python -m unittest tests.test_safety tests.test_backups -v     # seguridad de datos
+python tools/estatico.py                   # revisión estática, sin instalar nada (segundos)
+python tools/cobertura.py --zonas          # la suite, y que ejecuta ENTERO lo que borra y pisa
+python tools/mutaciones.py                 # ¿las pruebas detectan los fallos? (el lote a mano)
+python tools/mutaciones_auto.py --diario d.jsonl   # …y todas las roturas automáticas (más de
+                                           # una hora; se puede cortar y seguir con la misma orden)
+python tools/mutaciones_auto.py --diario d.jsonl --tope 0   # las que sobrevivan, con TODAS las pruebas
+python tools/mutaciones_auto.py --revisar-aceptadas         # ¿las aceptadas siguen dando igual?
+python tools/benchmark.py --files 20000                         # rendimiento
+
+python -m gitpush_studio.cli publish --profile web --profile api --profile docs
+python -m gitpush_studio.cli publish --folder ./mi-app --url https://github.com/yo/mi-app.git --yes
+python -m gitpush_studio.cli publish --folder ./mi-app --url https://github.com/yo/nuevo.git --yes --switch-remote
+python -m gitpush_studio.cli batch --project ./web --project ./api --project "./docs=mis-docs"
+python -m gitpush_studio.cli scan ./mi-app
+python -m gitpush_studio.cli pack ./mi-app -o mi-app.txt      # nunca encima de un .txt tuyo
+python -m gitpush_studio.cli pack ./mi-app --for-ai --redact --changes archivos --split-tokens 128000
+python -m gitpush_studio.cli apply-txt ./mi-app respuesta-de-la-ia.txt --diff   # pregunta antes
+python -m gitpush_studio.cli apply-zip ./mi-app Descargas/mi-app_2.0.zip --dry-run --diff
+python -m gitpush_studio.cli apply-zip ./mi-app Descargas/mi-app_2.0.zip --delete viejo.js
+python -m gitpush_studio.cli scan-history ./mi-app             # secretos en todo el historial
+python -m gitpush_studio.cli issues-txt yo/mi-app -o historial.txt --redact   # issues y PR
+python -m gitpush_studio.cli issues-txt yo/mi-app --workers 8 --no-graphql      # a tu manera
+python -m gitpush_studio.cli why ./mi-app notas/borrador.md    # ¿por qué no se sube?
+python -m gitpush_studio.cli analyze ./mi-app --html informe.html --json datos.json
+python -m gitpush_studio.cli pull ./mi-app --url https://github.com/yo/mi-app.git --mode merge
+python -m gitpush_studio.cli versions ./mi-app
+python -m gitpush_studio.cli restore ./mi-app 272f003                    # versión: commit nuevo
+python -m gitpush_studio.cli restore ./mi-app respaldo-2026-10-16-0930   # respaldo: sin commit
+python -m gitpush_studio.cli release ./mi-app --url https://github.com/yo/mi-app.git --token ghp_… --tag v1.2.0
+```
+
+## Flujo local ↔ GitHub
+
+- **Copias de seguridad exactas que no se publican.** Antes de cualquier operación que pise
+  o borre archivos (traer cambios, restaurar, recuperar un respaldo, y al publicar si un
+  archivo tuyo ignorado choca con uno de GitHub) se guarda la carpeta en una rama
+  «respaldo-FECHA» **byte a byte** (`hash-object --no-filters`: con CRLF, binarios, nombres que
+  no son UTF-8), con un índice temporal (el tuyo no se toca), sin hooks y sin mover tu rama.
+  Entran lo rastreado, lo no rastreado y —aunque estén ignorados— los archivos que la operación
+  va a pisar. Esa rama **no forma parte de lo que se publica**.
+- **Nada se borra «porque está en la copia»**: antes de borrar un archivo se recalcula, con una
+  implementación propia del identificador de git (`gitobj`), que lo que hay en el disco es lo
+  guardado. Si cambió entre medias, no se borra.
+- **Traer cambios de GitHub** (⬇⬆): «Comprobar» enseña qué pasaría **en cada modo** (al cambiar
+  de modo se vuelve a pintar) y al aplicar se trae **exactamente lo que se enseñó**: si GitHub
+  cambió entre medias, no se aplica nada y se pide comprobar otra vez.
+  - *Combinar*: lo tuyo sin publicar **se queda sin commit** (al publicar pasará por la vista
+    previa y la revisión de secretos). Si GitHub y tú cambiasteis el mismo archivo se juntan
+    las líneas y, donde chocan, gana GitHub; un binario, entero. Si un lado borró lo que el
+    otro cambió no se adivina: no se toca nada y se propone el modo espejo.
+  - *Espejo de GitHub*: la carpeta queda exactamente como GitHub; lo ignorado que no estorba
+    se queda.
+- **Versiones** (⏪): «Restaurar» una versión prepara el commit nuevo ANTES de tocar nada (si git
+  no puede crearlo —identidad, firma—, la carpeta sigue intacta). «Recuperar» un **respaldo**
+  devuelve sus archivos a la carpeta **sin commit**: un respaldo puede contener un `.env` o un
+  borrador que nunca se publicó, y restaurarlo como versión lo habría metido en el historial.
+- Nunca se trabaja encima de una operación de git a medias (merge, rebase, cherry-pick,
+  bisect), de conflictos sin resolver ni de un HEAD suelto: se explica y no se toca.
+- **Si la carpeta cambia mientras se trabaja** (un editor que guarda, una sincronización), lo
+  que la operación iba a pisar ya no coincide con la copia: justo antes de tocar el primer
+  archivo se comprueba (estado en git + tamaño, fecha y tipo de cada ruta afectada) y, si algo
+  cambió, no se hace nada. Lo que la operación no toca no se vigila: guardar otro archivo no
+  bloquea nada.
+- **Otros repositorios dentro del proyecto** (una carpeta con su propio `.git`): si la versión
+  que llega pone un archivo en su sitio, git borraría la carpeta entera con su historial, y eso
+  no cabe en un respaldo. Se detecta antes y no se empieza (espejo, restaurar, publicar en
+  agregar/editar, actualizar un clon); en *Combinar* aparece como un choque más. Al publicar,
+  esa carpeta **no se sube** (git solo guardaría un enlace a un commit que GitHub no tiene) y
+  se explica por qué; un submódulo registrado en `.gitmodules` se publica como siempre.
+- **Ramas** (🌿): la carpeta manda; los nombres se validan con las reglas de git antes de llegar
+  a la línea de comandos (un «-» delante sería una opción de git), y siempre se usa el nombre
+  completo `refs/heads/…` (con `fetch origin main` a secas, una **etiqueta** llamada `main` en
+  GitHub ganaba a la rama y se combinaba otra historia).
+- **Vista previa archivo por archivo**: *Mantener* un borrado lo devuelve desde GitHub sin pisar
+  nada de la carpeta (tampoco un archivo que esté donde hace falta una carpeta); *No subir* un
+  nuevo lo saca del índice; *No actualizar* un modificado deja tu archivo como está. En modo
+  agregar/editar la vista previa también anuncia lo que desaparecerá de GitHub porque lo
+  excluiste tú (cuadro de ignorar o revisión), y se puede mantener.
+- **Licencia al publicar**: `LICENSE` solo si el proyecto no tiene ninguna; se reconocen
+  `LICENSE*`, `LICENCE*`, `COPYING*`, `UNLICENSE`, `COPYRIGHT` y la carpeta `LICENSES/`, y la
+  creación es exclusiva (si aparece una entre medias, no se pisa).
+- **Revisión de seguridad con nivel de confianza** (`alta` / `media` / `baja`): ver más abajo.
+- **Conectarse con el token guardado**: la autorización viaja por entorno (`GIT_CONFIG_*`, nunca
+  en argv ni en `.git/config`) y **solo hacia `https://github.com/`**: un remoto que apunte a
+  otro servidor no la recibe nunca. En la API, una redirección a otro servidor no lleva la
+  cabecera `Authorization`.
+- **Publicar versión** (🏷): se comprueba antes que la etiqueta no exista ya en GitHub (creada
+  desde la web u otro equipo) y que no se llame igual que una rama.
+
+## Revisión de seguridad
+
+Se lee el **contenido de todos los archivos de texto** que se publicarían: los de hasta 1 MB en
+paralelo y los grandes (hasta 64 MB) por trozos solapados con memoria acotada; los textos en
+**UTF-16** (lo que escribe PowerShell) se leen como texto. Cada regla revisa **todas** sus
+coincidencias (un valor de ejemplo encima ya no tapa la contraseña de verdad de debajo) y la
+lista se recorta al final quedándose con lo más grave, nunca antes de mirar el contenido.
+
+- **Formatos de proveedor** (`alta`): llaves privadas (PEM, OpenSSH, PGP, PuTTY), GitHub
+  (`ghp_ gho_ ghu_ ghs_ ghr_ github_pat_`), GitLab, AWS (id y clave secreta), Google (API y
+  OAuth), Slack (tokens y webhooks), Stripe, OpenAI y otros servicios de IA (`sk-…`), SendGrid,
+  npm, PyPI, Hugging Face, Telegram, Discord, Azure Storage y contraseñas en cadenas de conexión
+  (`postgres://u:clave@…`). Un relleno evidente (`ghp_xxxx…`, `AKIAIOSFODNN7EXAMPLE`, `…`)
+  baja a `baja`.
+- **Asignaciones** (`API_KEY = "…"`, `DB_PASSWORD=…` en `.env`/`.properties`/`.tfvars`/YAML,
+  `define('DB_PASSWORD', …)`): `media`; `alta` si el valor es largo y aleatorio; `baja` si
+  parece un ejemplo, una etiqueta («Contraseña» en un archivo de traducciones) o una frase. En
+  código fuente, `password = getpass()` es una expresión y no se marca.
+- **Nombres** (`alta`): `.env*`, `.envrc`, `id_rsa*`, `*.p12`, `*.pfx`, `*.jks`, `*.ppk`,
+  `.git-credentials`, `.netrc`, `*.tfstate`… Los `.pem` y `.key` **se miran por dentro**: un
+  `cacert.pem` con certificados públicos o una presentación `charla.key` ya no se marcan.
+- Lo que no se pudo leer (un texto descomunal, el presupuesto agotado) **se dice** en vez de dar
+  un «sin hallazgos» falso. La ventana marca por defecto lo que no es `baja`, y la
+  auto-publicación solo se detiene por `alta` o `media`.
+- Por eso **«parece un valor de ejemplo»** (`baja`) solo se dice cuando lo es: plantillas
+  (`${VAR}`, `$VAR`, `{{ var }}`, `<tu-token>`), señales claras (`example`, `changeme`,
+  `dummy`, `xxxx`) o un valor hecho ENTERO de palabras de relleno (`your_api_key_here`,
+  `test123`, `tu_clave_aqui`). Un `$` dentro de una contraseña (`Xk9#mQ2$vL7p`) o una palabra
+  como «test» en medio (`Contest2024!`) ya no la rebajan.
+
+Rendimiento (`tools/benchmark.py`, 20.000 archivos, 62 MB, la misma máquina antes → ahora):
+recorrido 0,1 s, revisión de secretos 4,3 → 2,6 s, TXT 1,9 → 0,52 s, analíticas 6,4 → 5,1 s,
+copia exacta 0,8 s. La revisión y las analíticas se benefician de la misma lectura exacta.
+
+## Analizar proyecto (📊)
+
+Lenguajes y líneas (código, comentario, en blanco; 59 lenguajes, con docstrings), cuánto es
+tuyo y cuánto generado o de terceros, archivos duplicados, los más grandes y los TODO; y si es
+un repositorio, el historial leído en flujo: quién ha trabajado (uniendo los alias de una misma
+persona), cuándo (por meses y por día y hora, en la zona horaria del autor) y qué archivos se
+tocan más (siguiendo los renombrados). Se guarda como **informe HTML autónomo** (gráficos
+propios, tema claro/oscuro, tablas accesibles, sin ninguna conexión: política CSP
+`default-src 'none'`) o como JSON.
+
+## Registro de diagnóstico (🩺)
+
+Lo que pasa por la consola se guarda también en `~/.gitpush_studio/registro/` (5 archivos de
+1 MB como mucho, rotando solos) para poder entender un fallo después de cerrar la app. Antes de
+escribir se tapan los tokens y las contraseñas dentro de URLs.
+
+## Publicación múltiple
+
+Hay dos caminos, y los dos terminan en el mismo motor (`publish_many`): los proyectos con
+remotos distintos van en paralelo, los que comparten remoto en serie, una misma carpeta
+nunca se publica dos veces a la vez, y cada proyecto recorre el pipeline completo con su
+propia lista de lo que no se publica, su revisión de seguridad y su vista previa. Cuando
+dos necesitan tu
+decisión, las ventanas se muestran de una en una mientras los demás siguen avanzando. El
+panel «Cola de publicación» enseña una fila por proyecto y permite detener (lo que ya está
+en marcha termina; no se empieza nada nuevo).
+
+**Desde los perfiles guardados.** Cada perfil describe un proyecto completo (carpeta, URL,
+rama, modo, ignorar, identidad). Marca en la barra lateral los que quieras y pulsa
+«🚀🚀 Publicar seleccionados».
+
+**Varias carpetas sueltas** («🚀🚀 Publicar varias carpetas…»), para subir proyectos que no
+tienes guardados como perfil sin rellenar el formulario una vez por cada uno:
+
+- Una fila por proyecto: carpeta, nombre del repositorio (se propone a partir de la carpeta,
+  con las tildes y la ñ resueltas: «Cálculo Numérico» → `Calculo-Numerico`) y la casilla
+  **«📄 unir en un .txt», marcada por defecto**. «📂 Añadir las subcarpetas de…» añade de
+  golpe todas las de una carpeta madre, saltando las ocultas y las de herramientas.
+- **Cada fila tiene su casilla de publicar** (junto a su número) y «Publicar todos» las marca o
+  desmarca a la vez. Solo se publican las marcadas; una desmarcada **se queda en la lista con
+  sus datos** (y se ve apagada) para otra vez: no se comprueba, no se crea su repositorio en
+  GitHub, no se genera su TXT y no estorba a las demás aunque esté a medio rellenar. El botón
+  dice cuántas se van a publicar, y qué está marcado se guarda con la lista.
+- Todo a **una misma cuenta**: con tu token se detecta el usuario y se crean en GitHub los
+  repositorios que falten (privados por defecto); los que ya existan se reutilizan sin tocar
+  su contenido. Sin token basta tu nombre de usuario, y se publica en repositorios ya
+  creados.
+- Rama, modo, licencia, mensaje y lo que se ignora se toman del formulario principal y se
+  aplican a todos; la rama y el modo se pueden cambiar ahí mismo.
+- Se comprueba **todo antes de tocar nada**: carpetas que no existen, nombres que GitHub no
+  acepta, la misma carpeta dos veces, una carpeta dentro de otra del mismo lote (git rechaza
+  un repositorio dentro de otro, y el de fuera acabaría con un enlace roto o con los archivos
+  del de dentro) y —sobre todo— dos proyectos apuntando al mismo repositorio, que es la forma
+  de que uno se coma al otro. Al final se revisa cada trabajo con las mismas reglas que una
+  publicación suelta. Si algo falla, no se publica ni un proyecto: un lote a medias es peor
+  que ninguno.
+- **Nada se da por publicado si no arrancó**: la ventana solo se cierra cuando la publicación
+  empieza de verdad. Si dices «no» al aviso del push forzado, o algo más está publicando, la
+  lista sigue ahí y la consola dice por qué. Mientras se preparan los repositorios la lista se
+  queda quieta (lo que se publica es lo que se ve), cada repositorio creado se anota en la
+  consola en el momento —así consta aunque cierres la ventana— y un reintento tras corregir un
+  nombre nunca reutiliza la URL del intento anterior.
+- La lista se guarda al cerrar, así que volver a abrir no obliga a escribirlo todo otra vez.
+
+### El TXT de cada proyecto
+
+La casilla «unir en un .txt» es un paso más del pipeline (`step_consolidate`), con la misma
+función que la herramienta «📄 Consolidar a TXT»: el árbol del proyecto y el contenido de
+sus archivos en un solo archivo de texto, dentro de la propia carpeta y llamado como ella.
+En la herramienta, «📂 Abrir ubicación» abre la carpeta donde quedó el TXT con el archivo ya
+seleccionado (como «Abrir ubicación del archivo» del Explorador de Windows).
+
+Va **después** de la licencia (para que el `LICENSE` recién creado también salga) y **antes**
+del paso que deja fuera lo que no se publica, porque el TXT **nunca se sube**: su ruta (y la
+de su temporal) entra en la lista privada de git —de modo que ni un TXT a medio escribir
+llega a GitHub—, así que sigue excluido en las publicaciones siguientes y aunque se hubiera
+subido antes por error (entonces se le quita el seguimiento y **sigue en tu carpeta**). No se
+escribe en el `.gitignore`. Respeta el cuadro de ignorar: lo que dejaste fuera no se copia
+dentro del TXT.
+Si generarlo falla, se avisa y la publicación continúa: el TXT es un extra, no el objetivo.
+
+El TXT lleva **todo tu código junto en un archivo**: guárdalo como guardarías el proyecto.
+
+### El TXT sin límites
+
+Antes, un archivo de más de 2 MB se quedaba fuera («omitido por tamaño») y el TXT se cortaba
+a los 100 MB (200 MB el de un perfil). Ya no hay ningún tope:
+
+- **Cada archivo de texto entra entero**, mida lo que mida. Los grandes se copian por bloques
+  de 1 MB, así que la memoria no depende de su tamaño (un registro de 40 MB se vuelca con
+  menos de 16 MB de memoria; las pruebas lo miden). Procesar por bloques da exactamente lo
+  mismo, byte a byte, que procesar el archivo entero: las pruebas lo comprueban con bloques
+  de un solo byte que parten los caracteres por la mitad.
+- **Es texto si se puede leer**: el UTF-8 se copia tal cual; el UTF-16 (PowerShell, regedit) y
+  la codificación clásica de Windows (ANSI: cp1252 en español, o la que use tu Windows; la de
+  los CSV de Excel y los .txt antiguos) se convierten a UTF-8, así que «año» sigue siendo «año»
+  (antes salía «a�o»); un byte suelto roto dentro de un UTF-8 se ve como «�». Qué es cada
+  cosa lo decide el contenido (el primer byte que no es UTF-8, y si antes hubo caracteres
+  UTF-8 de varios bytes), nunca dónde caen los bloques. Los binarios (imágenes, ejecutables, modelos…) se mencionan con
+  su tamaño, y basta leer su principio para saberlo: uno de varios GB sin extensión conocida
+  no se lee entero.
+- **Un archivo que crece mientras se lee** (un registro en uso) se copia tal como era al
+  abrirlo, con una nota: la copia no se alarga sin fin.
+- **Progreso y «Detener»**: la herramienta muestra cuántos archivos y megas lleva; detener (o
+  cerrar la ventana) no guarda nada y el TXT anterior queda como estaba. Al publicar,
+  «Detener» también para el TXT, y la consola va diciendo cuánto lleva escrito.
+- **El disco no se llena**: si el espacio libre baja de 512 MB (o del 5 % de un disco pequeño)
+  se detiene sin guardar y lo explica; si el sistema avisa de disco lleno, lo mismo.
+- **Las notas de error no llevan tu ruta**: «ERROR AL LEER ARCHIVO: Permission denied», sin
+  `C:\Users\…`, porque el TXT se comparte.
+
+Y es varias veces más rápido:
+
+- Cada archivo se lee con **una sola lectura del tamaño exacto**. Antes se pedía «hasta 2 MB»
+  y Python reservaba 2 MB por archivo aunque midiera 200 bytes: solo eso costaba cinco veces
+  más que leerlo.
+- **Cuántos hilos leen a la vez se mide**, no se adivina: con los archivos en la caché del
+  sistema abrir uno cuesta ~5 µs y varios hilos solo se estorban (medido: el doble de lento),
+  así que lee uno; en Windows, donde el antivirus revisa cada archivo antes de dejarlo abrir
+  (milisegundos), se leen hasta 16 a la vez. Se vuelve a medir cada 5 segundos.
+- El TXT se escribe con un búfer de 1 MB y el UTF-8 se copia sin decodificar ni recodificar;
+  el listado de git consulta los tamaños con el mismo ritmo medido.
+
+Medido en la misma máquina (Linux, 2 núcleos), versión anterior → esta:
+
+| Proyecto | Antes | Ahora |
+|---|---|---|
+| 18.722 archivos, 50 MB de TXT (archivos en caché) | 2,0 s | 0,48 s |
+| el mismo, listado por git | 1,96 s | 0,55 s |
+| 4.000 archivos con un «antivirus» que tarda 1 ms en dejar abrir cada uno | 3,1 s | 0,5 s |
+| 2 registros de 60 MB, un UTF-8 de 30 MB, un CSV ANSI, un UTF-16 y 20 binarios de 4 MB | 0,2 MB de TXT (todo «omitido por tamaño») | 169 MB completos en 0,25 s |
+
+Los binarios no frenan: viajan dentro de los lotes sin partirlos, no se abren si su extensión
+ya lo dice, y una ráfaga de miles de ellos no se acumula en memoria.
+
+## Lo que no se publica, sin .gitignore
+
+Antes, cada línea del cuadro «Archivos y carpetas a ignorar» se añadía al `.gitignore` del
+proyecto, y el `.gitignore` se publica: en GitHub se leía `ArchivoEjemplo1.md`,
+`ArchivoEjemplo2.md`, `notas/`… justo los nombres de lo que no querías enseñar. Ahora:
+
+- **Van a la lista privada de git** (`.git/info/exclude`, módulo `exclude.py`). Git la aplica
+  igual que un `.gitignore` —al añadir, en el estado, en lo que lista para la revisión y el
+  TXT, en la auto-publicación—, pero vive dentro de la carpeta `.git`, que nunca se sube. En
+  GitHub no queda ni el archivo ni su nombre, en ningún commit (las pruebas recorren el
+  historial entero buscándolos). Lo mismo con lo que excluyen la revisión de seguridad
+  («Ignorar marcados») y la vista previa («no volver a preguntar»), y con el TXT del proyecto.
+- **Tu `.gitignore` no se toca**: queda byte a byte como lo dejaste. Si una línea del cuadro
+  ya estaba en él (lo hacían las versiones anteriores), se quita de ahí en la siguiente
+  publicación —y con ella desaparece de GitHub—; lo que escribiste tú y no está en el cuadro,
+  se queda. Si al final no le queda nada, se queda vacío, no se borra. (Los commits antiguos
+  de GitHub conservan los `.gitignore` de entonces: eso no se reescribe.)
+- **Lo que estaba fuera sigue fuera.** La lista solo crece: publicar con el cuadro vacío,
+  abrir la carpeta sin su perfil o publicar varios proyectos con el cuadro de otro no vuelve
+  a subir nada. Al elegir un proyecto, el cuadro enseña todo lo que ese proyecto ya deja
+  fuera; si quitas una línea y publicas, primero se pregunta («Lo que dejaban fuera volverá a
+  publicarse… ¿Seguro?»), y si dices que no, vuelve al cuadro. En «Publicar varias carpetas»
+  igual: si un proyecto deja fuera algo que ya no pide nadie (ni el cuadro ni sus perfiles),
+  se pregunta antes de publicar, y lo que respondas con «no» se recuerda. La
+  auto-publicación nunca vuelve a publicar nada; en la línea de órdenes, `--unignore PATRÓN`.
+- **Manda el cuadro**: git da preferencia al `.gitignore` sobre su lista privada, así que un
+  `!importante.log` en tu `.gitignore` podría colar algo que el cuadro excluye (`*.log`).
+  Antes ganaba el cuadro porque sus líneas iban al final del `.gitignore`; ahora se comprueba
+  aparte, se deja fuera igualmente y se avisa.
+- La lista nunca se escribe a través de un enlace, se escribe de forma atómica, conserva lo
+  que hubiera en ese archivo fuera de su bloque y, en un worktree, es la compartida que git
+  consulta de verdad.
+
+## Cómo se sabe que las pruebas sirven (pruebas de mutación)
+
+Una prueba que pasa no demuestra nada si también pasaría con el código roto. `tools/mutaciones.py`
+rompe el código **a propósito**, un fragmento cada vez, y exige que alguna prueba falle: quitar
+la comprobación byte a byte antes de borrar, borrar carpetas con contenido, dejar de guardar
+en la copia lo ignorado que se va a pisar, aplicar lo que GitHub tiene aunque haya cambiado
+desde «Comprobar», seguir un enlace al escribir el TXT, pasar a git un nombre como patrón,
+mandar el token a otro servidor… Cada mutación que «sobrevive» es una prueba que falta.
+
+Ese lote está escrito a mano: cada mutación es una protección que alguien pensó. Desde la 3.7
+hay además **mutaciones automáticas** (`tools/mutaciones_auto.py`), que no dependen de que
+nadie se acuerde: recorren las zonas delicadas (`tools/zonas_delicadas.json`) y rompen todo
+lo que se puede romper de forma mecánica —cada condición del revés, cada «y» por «o», cada
+`not` quitado, cada comparación invertida, cada `True` por `False`, cada llamada suelta,
+`raise`, `continue` o `return` a mitad de función quitados, y cada `except` que deja de
+capturar—, ejecutando con cada rotura las pruebas que pasan por esa línea. Por una línea del
+camino de «publicar» pasan cientos, así que primero se ejecutan hasta 40, una de cada clase
+de pruebas antes que dos de la misma; lo que sobrevive a esas se repite con **todas** (`--tope
+0`), y solo eso cuenta como superviviente. Resultado con esta versión: **3103 roturas en los
+24 archivos de las zonas; 3016 detectadas, 87 aceptadas como equivalentes y ninguna sin
+detectar**. Hicieron falta las dos pasadas: más de cien sobrevivían a las 40 primeras pruebas
+y las detectó alguna de las demás, o una prueba nueva escrita al verlo.
+
+Las roturas que dan igual (el código roto hace exactamente lo mismo) están en
+`tools/mutaciones_aceptadas.json`, cada una con su motivo; lo que no está ahí, cuenta. Esa
+lista también se comprueba: `python tools/mutaciones_auto.py --revisar-aceptadas` ejecuta
+contra cada rotura aceptada todas las pruebas que pasan por ella, y la que alguna detecta
+no daba igual y sobra en la lista (la primera vez que se ejecutó encontró 12: se habían
+aceptado cuando ninguna prueba las notaba, y pruebas escritas después sí; fuera de la lista,
+cuentan como detectadas. Las 87 que quedan la pasan, también contra las pruebas de la 3.8).
+Las dos herramientas trabajan sobre **copias** del proyecto en carpetas temporales: tu
+carpeta solo se lee.
+
+Resultado del lote escrito a mano con esta versión: **368 de 368 mutaciones detectadas**
+(`tools/mutaciones_seguridad.json`:
+copias de seguridad, borrado verificado, traer cambios, restaurar, publicar, vista previa, el
+TXT, el lector, la revisión de secretos, la red, las descargas y qué proyectos del lote
+están marcados para publicarse, el token y aplicar un zip). Las 20 de la 3.8 defienden que
+aplicar un zip no borre lo que no marcaste (ni lo que viene en el zip o ignoras), no pise
+tu .env, no escriba dentro de .git ni con un zip cambiado o dañado, ni si la carpeta cambió
+entre revisar y aplicar, no siga sin copia de seguridad, no borre después de un fallo ni lo
+que cambió tras la copia, y que la ventana no traiga nada marcado para borrar ni el «Sí»
+por defecto. Las 10 de la 3.7.1 defienden que un token nuevo
+se guarde se cierre como se cierre la ventana (con «Cerrar», sola al arrancar la publicación
+o al cerrar la aplicación), que uno que GitHub rechaza no sustituya al que funciona, que un
+campo vacío no borre el guardado, que una contraseña pegada por error no se mande a GitHub,
+que «Recordar el token» desmarcado se respete y que el token caducado se avise al abrir. Las
+55 de la 3.7 defienden que nada se borre, se
+escriba ni se copie a través de un enlace a otra carpeta (al traer cambios, al recuperar un
+respaldo, en el borrado verificado, en la copia y al calcular lo que está en riesgo), que una
+carpeta cambiada por un enlace después de preparar el plan detenga el borrado, que lo
+apartado no vuelva a través de un enlace que puso GitHub, que una lista privada ilegible no
+se tome por vacía, que un archivo que no se deja borrar no se calle, que una clonación
+fallida borre su carpeta temporal y nunca el destino (ni lo que apareció en él), que un
+submódulo que llega tenga su carpeta y que la suya con contenido no se quite, que una carpeta
+de partes que no se puede mirar no se dé por nuestra, que un corchete sin cerrar, una
+barra dentro de un conjunto o una barra invertida suelta se lean como los lee git; que un
+fallo de git al contestar (qué hay en el índice, qué está sin rastrear, si hay conflictos, qué
+trae la otra versión, si un commit o una rama existen, qué remoto tiene la carpeta, qué casa
+con lo excluido, qué cambiaría en GitHub) no se tome por una respuesta vacía; que lo marcado
+en la revisión de seguridad se quede fuera también al elegir Git LFS, que «Continuar» no
+esconda nada y que «Detener» con una pregunta o la vista previa abiertas detenga de verdad;
+que el temporal del TXT no se publique desde una subcarpeta; que un repositorio anidado que
+no se puede sacar de lo que se sube detenga la publicación; que un respaldo antiguo no se dé
+por recuperado si git no escribió los archivos; que un archivo con comillas en el nombre no
+se guarde con el contenido de otro; que al traer cambios no se escriban versiones viejas si
+git no pudo apuntar las nuevas; y que una instantánea que no baja devuelva la anterior a su
+sitio. Las 19 de
+la 3.6.2 defienden lo que se ignora en
+«Publicar varias carpetas»: que lo de los perfiles de cada proyecto (y solo de los de su
+carpeta) no se publique, que lo decidido no se vuelva a preguntar y lo que pide un perfil no
+se ofrezca, que del proyecto del formulario solo se ofrezca lo que quitaste del cuadro y su
+perfil viejo no lo deshaga, que «sí» vuelva a publicarlo y «no» lo deje fuera (de vuelta al
+cuadro en el del formulario, apuntado en los demás), que la pregunta no se salte ni vaya
+por defecto, que lo escrito en el cuadro del diálogo cuente al publicar y no se pierda al
+cerrar, que lo que el formulario aún no había enseñado no se tome por quitado, y que lo que
+la revisión deja fuera en una fila no acabe en el perfil ni en el cuadro de otra carpeta. Las 26 nuevas de la 3.6.1 defienden que un commit en dos
+pull requests y una mención a dos issues salgan en los dos, que dos entradas sin
+identificador no se pisen, que una descarga a medias de la 3.6.0 se ponga al día tirando
+solo lo que podía estar mal (ni más, ni menos) y se ofrezca para seguir, que una identidad
+estropeada no rompa la apertura del almacén ni se tome por otra, que una lista de
+GraphQL solo se dé por entera si GitHub lo dice, que no todo se vuelva a pedir uno a uno,
+que una lista que no cabe no haga dejar GraphQL y que fallar con todo sí (tras 3 lotes
+seguidos, no sueltos), y que el aviso de por qué se dejó GraphQL llegue al progreso, a la
+ventana, a la consola y a `issues-txt` (una vez, no en cada progreso), igual que la espera
+de GitHub mientras dura. Las 13 nuevas de la 3.6 defienden el planificador y los
+límites: que al retomar se vuelva a pedir la página anterior, que una tanda de eventos no
+adelante el cursor de más, que lo que GraphQL no pudo traer vaya por REST (también el último
+lote si GraphQL deja de servir), que cerrar o «Detener» confirme lo pendiente y que una
+página o un lote que falla al guardarse no quede a medias, que el número de conexiones a la
+vez limite de verdad, baje una sola vez por ráfaga y no vuelva a subir hasta donde GitHub
+protestó, que una respuesta desmesurada devuelva su puesto, que GraphQL no ocupe todas las
+conexiones mientras otros esperan y que un error pare las demás consultas. Las 17 de la 3.5
+defienden la descarga rápida: que
+los eventos en paralelo comprueben que nada corrió de sitio, que la cola recoja lo creado
+durante la descarga, que al retomar se vuelva a pedir la página anterior y el cursor no
+salte páginas que aún no llegaron, que lo que GraphQL no trajo (no cabía, o falló) no se dé
+por hecho, que los bots se llamen como en REST, que un «última página» de otro servidor no se
+use, que las conexiones compartan los límites y esperen todas, que el error de una no se
+ignore, que sin token no se intente GraphQL y que mirar si hay una descarga a medias ni la
+vacíe ni deje de marcar sus opciones. Las 16 de la 3.4 defienden el volcado de issues y pull
+requests: que el token nunca siga una redirección ni un enlace a otro servidor, que una respuesta
+desmesurada o una bomba gzip no llenen la memoria (el tope se aplica mientras se descomprime),
+que se espere a la cuota, que una conexión a medio leer no se reutilice, que reanudar vuelva a
+pedir la página en curso y no tire lo descargado, que nunca pise un archivo tuyo ni escriba a
+través de un enlace, que lo escrito por alguien nunca empiece en la primera columna, que no
+pasen caracteres de control, que se tachen los secretos del código citado, que las respuestas
+vayan en su hilo y que, guardado dentro del proyecto, no se publique. Las 51 de la 3.3 defienden aplicar un TXT (nunca fuera
+de la carpeta ni a través de un enlace, nada si algo cambió entre revisar y aplicar, una nota
+nunca vacía un archivo), los secretos tachados (que ninguno llegue al TXT, ni partido entre
+bloques), las partes, el TXT leído de git, Git LFS (todo o nada), el historial (los respaldos
+locales no cuentan como publicados), el vigilante, el git rápido (nunca pisa tu
+configuración) y que nunca se publique en el repositorio equivocado (sin nadie que decida,
+con la auto-publicación, con `--yes`, al cerrar la pregunta, al cambiar de carpeta a mitad de
+una comprobación). Una pasada completa tarda ~15 min: las pruebas de tuberías desbloquean al
+lector colgado en vez de esperar al tope de 15 minutos. Antes, de la 3.2: las 27 que defienden el TXT sin límites: que un archivo
+grande se copie entero y solo hasta lo que medía al abrirlo, que un carácter partido entre
+bloques no se pierda, que el ANSI no se confunda con un UTF-8 roto, que «Detener», el disco
+lleno y la reserva de espacio dejen el TXT anterior intacto, que la lectura por delante tenga
+tope y que el ritmo de hilos se decida midiendo. Otras 14 defienden lo que no se publica sin
+`.gitignore`: que se guarde, que no se quede escrito en el `.gitignore`, que un cuadro vacío
+no lo vuelva a publicar y que hacerlo pida confirmación, que un «!» no lo cuele, que no se
+escriba a través de un enlace ni donde git no mira. Llegar ahí no fue gratis: las
+primeras rondas dejaron vivas mutaciones que destaparon huecos reales (un respaldo sin el
+submódulo, tres respaldos en el mismo minuto, operaciones a medias que nadie probaba, un
+`$` que rebajaba contraseñas…), y cada una tiene ahora su prueba. Tras cambiar el código,
+`python tools/mutaciones.py --comprobar` dice qué mutaciones hay que rehacer porque el
+fragmento ya no existe.
+
+## Mapa del código
+
+Qué hace cada archivo. `core/` no importa nada de la interfaz ni ninguna librería de fuera:
+se puede usar entero desde la línea de órdenes o desde otro programa.
+
+```
+gitpush_studio/
+├── __init__.py          nombre y versión
+├── __main__.py          python -m gitpush_studio  → interfaz gráfica
+├── cli.py               python -m gitpush_studio.cli → publish | batch | scan | pack | apply-txt
+│                        | apply-zip | analyze | scan-history | issues-txt | why | status | pull
+│                        | versions | restore | repos | branches | release
+├── core/                cero tkinter, cero dependencias externas
+│   ├── errors.py        StepError · Cancelled · Blocked
+│   ├── fs.py            tamaños, binarios, rutas, nombres que no son UTF-8
+│   ├── desktop.py       abrir un archivo · «abrir ubicación» con el archivo seleccionado
+│   │                    (shell de Windows por ctypes · Finder · FileManager1 por D-Bus)
+│   ├── atomic.py        escrituras atómicas · creación exclusiva · temporales olvidados
+│   ├── urls.py          parseo de URLs/usuarios de GitHub
+│   ├── refnames.py      nombres de rama válidos con las reglas de git (sin procesos)
+│   ├── ignore.py        IgnoreMatcher (reglas de git) · quitar del .gitignore lo que
+│   │                    ahora va a la lista privada (el resto, byte a byte igual)
+│   ├── exclude.py       lo que no se publica, en la lista privada de git
+│   │                    (.git/info/exclude): nunca en el .gitignore, solo crece
+│   ├── batch.py         varias carpetas a una misma cuenta: validar · resolver URLs · plan
+│   ├── batch_ignore.py  lo que deja fuera cada proyecto del lote · qué vuelve a publicarse
+│   ├── reader.py        lectura por lotes con memoria acotada y ritmo MEDIDO (1 hilo si abrir
+│   │                    es instantáneo, hasta 16 si cada apertura espera al antivirus);
+│   │                    nunca sigue enlaces ni abre tuberías
+│   ├── textenc.py       ¿texto o binario? UTF-8 / UTF-16 (con y sin BOM)
+│   ├── txtbody.py       el contenido de cada archivo en el TXT, por bloques: UTF-8 tal cual,
+│   │                    UTF-16 y ANSI (cp1252) convertidos, caracteres partidos recompuestos
+│   ├── walk.py          recorrido scandir (.gitignore anidados) · project_entries · árbol · huella
+│   ├── secret_rules.py  qué es un secreto: formatos de proveedor, nombres, jueces de valores
+│   ├── scan.py          revisión de seguridad: todo el contenido, por trozos, con presupuesto
+│   ├── history_scan.py  secretos en TODO el historial: commit de entrada y si sigue
+│   ├── lfs.py           archivos de más de 100 MB por Git LFS (todo o nada)
+│   ├── why.py           ¿por qué no se sube? (la regla exacta, con archivo y línea)
+│   ├── snapshot.py      descarga por .tar.gz (sin git) con extracción segura y todo-o-nada
+│   ├── preamble.py      presentación en prosa y resumen final de los TXT
+│   ├── txtformat.py     el formato del TXT: lo que escribe pack y el lector tolerante de lo
+│   │                    que devuelve una IA (``` de Markdown, sin rayas, texto alrededor…)
+│   ├── diff.py          diferencias línea a línea (Myers, memoria lineal, presupuesto)
+│   ├── apply_txt.py     aplicar un TXT de vuelta: rutas seguras, línea a línea, copia previa
+│   ├── zipsource.py     el zip de una versión, leído sin fiarse de él: rutas que se salen,
+│   │                    .git, enlaces, cifrados, repetidos, tamaños; contenido comprobado
+│   │                    (CRC) y el zip igual que cuando se revisó
+│   ├── zipproject.py    ¿de qué proyecto es el zip? (la carpeta que ya tiene sus archivos) ·
+│   │                    la versión de su nombre · el mensaje sacado de su README
+│   ├── apply_zip.py     aplicar el zip: lo que cambia y lo nuevo, byte a byte; lo ignorado no
+│   │                    se toca; no se borra nada sin marcar; copia exacta previa; nada si
+│   │                    algo cambió entre revisar y aplicar
+│   ├── redact.py        tachar secretos en el TXT y recuperarlos al aplicar
+│   ├── txtchanges.py    el TXT de «solo lo que cambió» (enteros o solo diferencias)
+│   ├── txtparts.py      el TXT repartido en partes (tokens estimados, archivos enteros)
+│   ├── gitblobs.py      leer de git lo que no cambió (un proceso; idéntico, comprobado)
+│   ├── pack.py          consolidar a TXT (proyecto, cada repo, perfil entero): sin límite,
+│   │                    atómico, con progreso, «Detener» y freno antes de llenar el disco
+│   ├── net.py           HTTP con redirecciones seguras, tope de tamaño y Retry-After
+│   ├── urls.py          URLs de GitHub: el mismo repositorio escrito de mil formas, sin tokens
+│   ├── git.py           Git (run/stream/read_blobs/commit_tree) · parsers puros
+│   │                    · auth por entorno (solo github.com) · clone_repo · BulkCloner
+│   ├── gitspeed.py      git status rápido (untrackedCache/fsmonitor) solo si es seguro
+│   ├── watch.py         vigilar la carpeta sin sondear (inotify / ReadDirectoryChangesW)
+│   ├── versions.py      las dos versiones de un archivo en la vista previa
+│   ├── startup.py       abrir la app al iniciar Windows (clave Run del usuario)
+│   ├── updates.py       ¿hay versión nueva? (una vez al día, solo si lo pides)
+│   ├── gitobj.py        identificadores de blobs de git calculados en Python (verificación)
+│   ├── safekeeping.py   copia EXACTA en una rama de respaldo que no se publica · borrar solo
+│   │                    lo guardado · recuperar un respaldo · archivos en riesgo
+│   │                    · repositorios anidados · guardián de cambios durante la operación
+│   ├── integrate.py     traer cambios sin hacer commit de lo tuyo (merge-tree + 3 vías)
+│   ├── github.py        API mínima (REST + GraphQL con respaldo a REST) · repos · Pages
+│   ├── ghtoken.py       el token que escribes: ¿tiene forma de token?, ¿lo acepta GitHub?,
+│   │                    ¿se guarda? (uno nuevo sí, salvo que GitHub diga que no vale)
+│   ├── secrets.py       DPAPI / llavero macOS (por stdin) / secret-tool / b64 (avisable)
+│   ├── config.py        carga con copia de seguridad · tipos validados · guardado atómico
+│   ├── diaglog.py       registro de diagnóstico con rotación y sin secretos
+│   ├── licenses.py      catálogo de licencias · texto incluido o descargado · LICENSE exclusivo
+│   ├── publish.py       PublishJob · Callbacks · STEPS (13) · publish · publish_many
+│   ├── remotes.py       ¿la carpeta ya publica en OTRO repositorio? (nunca se cambia solo)
+│   ├── ghsession.py     la API de GitHub para descargas largas: una conexión, gzip con tope,
+│   │                    «Link», esperas por la cuota (compartidas), proxy, el token solo a la API
+│   ├── ghlimits.py      los límites de GitHub compartidos: cuota, «ve más despacio» y cuántas
+│   │                    consultas a la vez (AIMD con techo, como el control de congestión de TCP)
+│   ├── ghpool.py        varias conexiones a la vez (hilos con su sesión; «Detener» llega a todos)
+│   ├── ghsched.py       el planificador: muchas fuentes de consultas, las mismas conexiones
+│   ├── ghgraphql.py     revisiones, commits y menciones por lotes de GraphQL: un alias por
+│   │                    issue/PR, fragmentos, tamaño de lote que se ajusta solo (lo que no cabe, REST)
+│   ├── ghrecords.py     lo justo de cada cosa, igual venga por REST o por GraphQL
+│   ├── ghstore.py       lo descargado, en SQLite (confirmado por tandas; para seguir donde se quedó)
+│   ├── ghfetch.py       qué se descarga y cómo: los listados y lo de cada PR como fuentes del
+│   │                    planificador, a la vez y sin saltarse nada
+│   ├── ghrender.py      el TXT del historial: índice, conversaciones, hilos, sin ambigüedad
+│   ├── ghdump.py        el volcado entero: repositorio → almacén → TXT, sin pisar nada
+│   ├── sync.py          traer cambios de GitHub: inspect (qué pasaría en cada modo) · apply
+│   ├── history.py       list_versions · restore_version · restore_backup · describe_changes
+│   ├── release.py       suggest_tag · create_release (etiqueta + Release + zip)
+│   ├── languages.py     59 lenguajes: comentarios, cadenas, docstrings, extensiones, shebangs
+│   ├── linecount.py     código / comentario / en blanco enmascarando con expresiones en C
+│   ├── gitstats.py      historial en flujo: personas (unión de alias), meses, horas, archivos
+│   ├── analytics.py     análisis del proyecto: lenguajes, generado, duplicados, TODO
+│   └── report_html.py   informe HTML autónomo (CSP estricta, sin red) y JSON
+├── informe/plantilla.html   el informe: gráficos SVG propios, tema claro/oscuro, accesible
+├── assets/              el icono (dibujado por tools/crear_icono.py, sin librerías)
+└── ui/                  solo widgets y callbacks
+    ├── theme.py · widgets.py · base.py · console.py · help.py · jobs.py
+    ├── token_field.py   el campo del token de cada ventana: lo nuevo se comprueba y se
+    │                    guarda, también si cierras enseguida; avisa si el guardado caducó
+    ├── diffview.py      diferencias con colores (solo lectura, se pueden copiar)
+    ├── winshell.py      Windows por ctypes: soltar carpetas y el icono de la bandeja
+    ├── app.py           ventana principal: compone las piezas de abajo
+    ├── app_form.py      el formulario (estado, licencia, modo, ignorar)
+    ├── app_profiles.py  perfiles guardados y token
+    ├── app_dialogs.py   abrir cada herramienta una sola vez
+    ├── app_publish.py   analizar y publicar (una, marcadas, varias carpetas)
+    ├── app_auto.py      auto-publicación (vigilante en tiempo real + ronda periódica)
+    ├── app_windows.py   escritorio: atajos, soltar, bandeja, inicio, versiones nuevas
+    └── dialogs/         batch · preview · review · clone · bulk_clone · consolidate · pages
+                         · create_repo · sync · history · branches · release · analytics
+                         · apply_txt · apply_zip · history_scan · why · remote · issues_txt
+tools/
+├── benchmark.py         proyecto sintético grande y tiempos de cada operación
+├── estatico.py          revisión estática sin instalar nada: nombres sin definir, lo que
+│                        Python 3.9 no entiende, texto sin codificación, caracteres invisibles
+├── cobertura.py         qué líneas ejecutan las pruebas; exige ENTERAS las zonas delicadas
+├── zonas_delicadas.json lo que borra o sobrescribe archivos y lo que decide qué se publica
+├── mutaciones.py        pruebas de mutación escritas a mano: rompe el código a propósito y
+│                        exige que las pruebas lo detecten
+├── mutaciones_seguridad.json   esas mutaciones (el código que borra, pisa o publica archivos)
+├── mutaciones_auto.py   las automáticas: rompe TODO lo rompible de las zonas delicadas
+├── mutaciones_aceptadas.json   las roturas que dan igual, cada una con su motivo
+├── copias.py            cada trabajador rompe y prueba una COPIA del proyecto, nunca el tuyo
+├── consola.py           la salida de las herramientas no falla por un «✔» en Windows
+├── crear_icono.py       dibuja el icono (PNG e ICO escritos a mano)
+└── construir_exe.py     «GitPush Studio.exe» con PyInstaller (sin Python instalado)
+.github/workflows/pruebas.yml       las pruebas en Windows y Linux, con cada cambio
+.github/workflows/windows-exe.yml   el .exe al publicar una etiqueta «v…», si las pruebas pasan
+docs/GUIA.md             esta guía
+docs/capturas/           las capturas del README (la aplicación de verdad, con proyectos de prueba)
+CHANGELOG.md             lo que cambia en cada versión
+GitPushStudio.pyw        doble clic para abrir la aplicación (sin consola; .py: con consola)
+tests/                   1898 pruebas; las de seguridad comparan FOTOS completas de
+                         carpeta y remoto antes/después (nada cambia fuera de lo aprobado).
+                         No dependen de la configuración de git del equipo (`__init__.py`)
+├── test_git_faults.py   cada orden de git de cada operación falla una vez: no se pierde
+│                        nada, y lo que pasa en cada caso es lo que está revisado
+├── test_git_faults_publish.py   lo mismo al publicar: lo excluido nunca llega a GitHub
+├── test_git_answers.py  «no lo sé» no es «no»: qué se hace cuando git no contesta
+├── test_through_links.py    nada se borra ni se escribe a través de un enlace a otra carpeta
+├── test_pull_merge.py   traer cambios, caso a caso: lo que GitHub borró, añadió o cambió,
+│                        enlaces, submódulos, historias separadas, git que no contesta
+├── test_pull_plan_edges.py  …y los bordes del plan que salieron de romperlo línea a línea
+├── test_clone_safety.py clonar y poner al día nunca borran lo que ya había en el destino
+├── test_backups_edges.py · test_atomic.py · test_publish_edges.py · test_apply_txt_edges.py
+│                        · test_exclusions_edges.py · test_snapshot_edges.py · test_zone_edges.py:
+│                        los bordes del código que borra, pisa o publica que antes no
+│                        ejecutaba ninguna prueba
+├── test_herramientas.py las herramientas de tools/ ven lo que tienen que ver
+├── test_windows_only.py lo que solo se puede comprobar en un Windows de verdad
+├── test_apply_txt.py    aplicar un TXT: nunca fuera, nunca a través de enlaces, línea a
+│                        línea byte a byte, copia previa, nada si algo cambió entre medias
+├── test_zipsource.py · test_apply_zip.py · test_zipproject.py · test_ui_apply_zip.py
+│                        aplicar un zip: nombres peligrosos, enlaces, cifrados o dañados; nada
+│                        fuera, nada ignorado, nada borrado sin marcar; foto de la carpeta
+│                        antes y después; cada orden de git falla una vez y no se pierde nada
+├── test_txt_for_ai.py   ningún secreto llega al TXT tachado; partes que nunca se aplican
+│                        como archivo entero; solo lo que cambió
+├── test_safety.py       publicar/traer/restaurar nunca borra ni pisa nada sin permiso
+├── test_backups.py      copias exactas, invisibles, verificadas antes de borrar
+├── test_pack_safety.py  el TXT no escribe fuera, no sigue enlaces, no se cuelga
+├── test_txt_unlimited.py    archivos de 40 MB enteros sin cargarlos, TXT de más de 100 MB,
+│                        bloques de 1 byte = archivo entero, UTF-16/ANSI, «Detener», disco
+├── test_scan.py         lo que la revisión se dejaba y lo que marcaba de más
+├── test_ignore_vs_git.py    patrones y .gitignore anidados contra git real
+├── test_private_excludes.py lo del cuadro no llega a GitHub ni por su nombre, en ningún
+│                        commit; tu .gitignore intacto; un «!» no lo cuela
+├── test_fuzz.py         fuzzing propio de todo lo que lee datos ajenos
+├── test_net.py          token solo a GitHub, redirecciones, respuestas rotas, procesos colgados
+├── test_remotes.py      nunca se publica en el repositorio equivocado (ni con --yes, ni solo)
+├── test_ghdump.py       el historial a TXT contra un GitHub falso (fakegithub.py): el token
+│                        nunca sale de la API, cuota, bomba gzip, reanudar = mismo TXT
+├── test_ui_layout.py    las ventanas caben en la pantalla (también con el escalado de
+│                        Windows) y los botones nunca quedan dentro de lo que se desplaza
+├── test_ghtoken.py · test_ui_tokens.py   el token nuevo se guarda en las seis ventanas que
+│                        lo piden (también al cerrar enseguida); lo rechazado, una contraseña
+│                        pegada por error o un campo vacío no tocan el guardado
+└── …                    flujo, analíticas, licencias, interfaz sin pantalla, etc.
+```

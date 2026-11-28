@@ -3,15 +3,18 @@
 
     python tools/crear_icono.py
 
-Escribe `gitpush_studio/assets/gitpush.png` (256×256) y
-`gitpush_studio/assets/gitpush.ico` (16, 24, 32, 48, 64 y 256 píxeles),
-que usan la ventana, el icono de la bandeja y el .exe de Windows.
+Escribe en `gitpush_studio/assets/`:
+
+  · gitpush.png   256×256: la ventana y el icono de la bandeja;
+  · gitpush.ico   16, 24, 32, 48, 64 y 256 píxeles: el .exe de Windows;
+  · gitpush.icns  16, 32, 64, 128, 256 y 512 píxeles: la .app de macOS.
 
 El dibujo es una flecha hacia arriba (subir a GitHub) en un cuadrado de
 esquinas redondeadas con los colores de la app. Cada píxel se calcula
 con 4×4 muestras (suavizado de bordes) y se guarda como PNG escrito a
 mano: cabecera IHDR, datos IDAT comprimidos con zlib y fin IEND. El .ico
-lleva dentro esos PNG (Windows lo admite desde Vista).
+lleva dentro esos PNG (Windows lo admite desde Vista), y el .icns también
+(macOS lo admite desde 10.7).
 """
 
 import struct
@@ -23,7 +26,15 @@ from typing import List, Sequence, Tuple
 RAIZ = Path(__file__).resolve().parent.parent
 DESTINO = RAIZ / "gitpush_studio" / "assets"
 SIZES = (16, 24, 32, 48, 64, 256)
+# Las imágenes del .icns: el tipo de cuatro letras con el que macOS
+# reconoce cada tamaño cuando lleva un PNG dentro.
+ICNS_TYPES = (("icp4", 16), ("icp5", 32), ("icp6", 64), ("ic07", 128),
+              ("ic08", 256), ("ic09", 512))
 SAMPLES = 4                        # muestras por lado de cada píxel
+# Desde este tamaño basta con 2×2 muestras: los bordes ya son suaves y
+# dibujar 512×512 con 4×4 tardaría cuatro veces más.
+LARGE = 512
+LARGE_SAMPLES = 2
 
 Color = Tuple[int, int, int]
 BACKGROUND: Color = (0x16, 0x1B, 0x22)    # PANEL del tema
@@ -65,17 +76,18 @@ def inside_arrow(x: float, y: float) -> bool:
     return in_head or in_shaft
 
 
-def render(size: int) -> bytes:
-    """Los píxeles RGBA (fila a fila) del icono de `size`×`size`."""
+def render(size: int, samples: int = SAMPLES) -> bytes:
+    """Los píxeles RGBA (fila a fila) del icono de `size`×`size`, con
+    `samples`×`samples` muestras por píxel."""
     pixels = bytearray()
-    step = 1.0 / (size * SAMPLES)
+    step = 1.0 / (size * samples)
     for row in range(size):
         for column in range(size):
             red = green = blue = alpha = 0.0
-            for sy in range(SAMPLES):
-                for sx in range(SAMPLES):
-                    x = (column * SAMPLES + sx + 0.5) * step
-                    y = (row * SAMPLES + sy + 0.5) * step
+            for sy in range(samples):
+                for sx in range(samples):
+                    x = (column * samples + sx + 0.5) * step
+                    y = (row * samples + sy + 0.5) * step
                     if not inside_rounded_square(x, y):
                         continue
                     if inside_arrow(x, y):
@@ -88,7 +100,7 @@ def render(size: int) -> bytes:
                     green += color[1]
                     blue += color[2]
                     alpha += 255
-            count = SAMPLES * SAMPLES
+            count = samples * samples
             covered = alpha / 255
             if covered:
                 pixels += bytes((int(red / covered + 0.5),
@@ -134,12 +146,27 @@ def ico(images: List[Tuple[int, bytes]]) -> bytes:
     return header + entries + blobs
 
 
+def icns(images: List[Tuple[str, bytes]]) -> bytes:
+    """Un .icns (el icono de una aplicación de macOS) con PNG dentro: la
+    cabecera «icns» con la longitud total y, por cada imagen, su tipo de
+    cuatro letras, su longitud (contando esos 8 bytes) y el PNG."""
+    cuerpo = b"".join(tipo.encode("ascii") + struct.pack(">I", len(datos) + 8)
+                      + datos for tipo, datos in images)
+    return b"icns" + struct.pack(">I", len(cuerpo) + 8) + cuerpo
+
+
 def main() -> int:
     DESTINO.mkdir(parents=True, exist_ok=True)
-    images = [(size, png(size, render(size))) for size in SIZES]
-    (DESTINO / "gitpush.ico").write_bytes(ico(images))
-    (DESTINO / "gitpush.png").write_bytes(dict(images)[256])
-    print(f"✔ {DESTINO / 'gitpush.ico'} y gitpush.png")
+    tamanos = sorted(set(SIZES) | {size for _, size in ICNS_TYPES})
+    pngs = {size: png(size, render(size, LARGE_SAMPLES if size >= LARGE
+                                   else SAMPLES))
+            for size in tamanos}
+    (DESTINO / "gitpush.ico").write_bytes(
+        ico([(size, pngs[size]) for size in SIZES]))
+    (DESTINO / "gitpush.png").write_bytes(pngs[256])
+    (DESTINO / "gitpush.icns").write_bytes(
+        icns([(tipo, pngs[size]) for tipo, size in ICNS_TYPES]))
+    print(f"✔ {DESTINO / 'gitpush.ico'}, gitpush.png y gitpush.icns")
     return 0
 
 

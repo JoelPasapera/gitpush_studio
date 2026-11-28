@@ -1,0 +1,116 @@
+# GitPush Studio como programa que no necesita Python, en los tres
+# sistemas, cada vez que se publica una etiqueta «v…» (por ejemplo con
+# «🏷 Publicar versión»). Los tres archivos se adjuntan a esa versión:
+#
+#   GitPush-Studio-windows.zip    «GitPush Studio.exe» y su carpeta
+#   GitPush-Studio-macos.zip      «GitPush Studio.app»
+#   GitPush-Studio-linux.tar.gz   «GitPush Studio» y su carpeta
+#
+# Cada binario solo se construye si antes pasan las pruebas EN SU SISTEMA:
+# un programa hecho con código que falla ahí no se publica. Y se adjuntan
+# los tres de una vez, al final, o ninguno: una versión con solo parte de
+# los programas confundiría. También se puede lanzar a mano desde la
+# pestaña «Actions» (entonces quedan como artefactos del flujo).
+#
+# El de macOS se construye en un Mac con chip de Apple (M1 o posterior),
+# y es para esos Mac.
+#
+# El de Linux se construye en Ubuntu 22.04 a propósito: un binario hecho en
+# un sistema más nuevo no arranca en los más antiguos (pide una glibc más
+# reciente), y uno hecho en 22.04 sí arranca en los posteriores.
+name: Binarios (Windows, macOS y Linux)
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pruebas:
+    name: Pruebas en ${{ matrix.sistema }} (git «${{ matrix.git }}»)
+    runs-on: ${{ matrix.sistema }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {sistema: windows-latest, git: windows}
+          - {sistema: windows-latest, git: limpio}
+          - {sistema: macos-latest, git: limpio}
+          - {sistema: ubuntu-22.04, git: limpio}
+    env:
+      GITPUSH_PRUEBAS_GIT: ${{ matrix.git }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Pruebas
+        run: python -m unittest discover -s tests -t .
+
+  binario:
+    name: Binario para ${{ matrix.nombre }}
+    needs: pruebas
+    runs-on: ${{ matrix.sistema }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {sistema: windows-latest, nombre: Windows,
+             archivo: GitPush-Studio-windows.zip}
+          - {sistema: macos-latest, nombre: macOS,
+             archivo: GitPush-Studio-macos.zip}
+          - {sistema: ubuntu-22.04, nombre: Linux,
+             archivo: GitPush-Studio-linux.tar.gz}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # La interfaz necesita Tk: en Linux, sus bibliotecas del sistema.
+      - name: Tk (solo Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libtk8.6
+
+      - name: Dependencias
+        run: python -m pip install --upgrade pip -r requirements.txt pyinstaller
+
+      - name: Tk disponible
+        run: python -c "import tkinter; tkinter.Tcl(); print('Tk', tkinter.TkVersion)"
+
+      - name: Construir y empaquetar
+        run: python tools/construir_exe.py --paquete
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.archivo }}
+          path: ${{ matrix.archivo }}
+
+  # Solo este trabajo puede escribir en el repositorio, y solo para
+  # adjuntar los archivos a la versión de la etiqueta.
+  version:
+    name: Adjuntar los tres a la versión
+    needs: binario
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: binarios
+          merge-multiple: true
+
+      - name: Lo que se adjunta
+        run: ls -l binarios
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: binarios/*

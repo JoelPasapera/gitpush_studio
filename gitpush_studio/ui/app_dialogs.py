@@ -14,7 +14,8 @@ from ..core.urls import parse_owner_repo, repo_web_url
 from .dialogs import (AnalyticsDialog, ApplyTxtDialog, ApplyZipDialog,
                       BatchPublishDialog,
                       BranchDialog, BulkCloneDialog, CloneDialog,
-                      ConsolidateDialog, CreateRepoDialog, HistoryDialog,
+                      ConsolidateDialog, ControlTowerDialog,
+                      CreateRepoDialog, HistoryDialog,
                       HistoryScanDialog, IssuesTxtDialog, PagesDialog,
                       ReleaseDialog,
                       SyncDialog, WhyDialog)
@@ -29,6 +30,10 @@ class DialogsMixin:
             dlg.focus()
             return
         self._dialogs[key] = factory()
+
+    def open_tower(self):
+        """La torre de control: todos los proyectos de un vistazo."""
+        self._singleton("tower", lambda: ControlTowerDialog(self))
 
     def open_create_repo(self):
         self._singleton("repo", lambda: CreateRepoDialog(self))

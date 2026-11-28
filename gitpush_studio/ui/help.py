@@ -58,6 +58,14 @@ GUIDE = (
          "GitHub. Tu versión actual se guarda antes por si acaso, y si "
          "algo cambia en la carpeta mientras trabaja (o dentro hay otro "
          "repositorio que se perdería), se detiene sin tocar nada."),
+        ("🗼  Torre de control",
+         "todos tus proyectos en una sola pantalla: qué tienes sin "
+         "subir, si GitHub va por delante (alguien publicó desde otro "
+         "equipo o desde la web), si tu web de GitHub Pages responde, "
+         "cómo acabaron las pruebas en GitHub y si la revisión de "
+         "seguridad encontraría algo. Pulsa una celda para ver qué pasa "
+         "y qué hacer; «Abrir» carga ese proyecto en el formulario. "
+         "Solo mira: no cambia nada, ni en tus carpetas ni en GitHub."),
         ("⏪  Versiones",
          "lista de todas tus publicaciones; puedes devolver la carpeta a "
          "cualquiera de ellas. Lo que tengas ahora no se pierde."),

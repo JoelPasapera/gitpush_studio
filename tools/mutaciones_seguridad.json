@@ -4007,5 +4007,105 @@
    "-f",
    "tests.test_apply_zip.FromTheCommandLine"
   ]
+ },
+ {
+  "file": "gitpush_studio/ui/dialogs/review.py",
+  "old": "            self.btn_mark = button(header, f, \"Marcar todos\",\n                                   lambda: self.set_all(True), kind=\"ghost\",\n",
+  "new": "            self.btn_mark = button(header, f, \"Marcar todos\",\n                                   lambda: self.set_all(False), kind=\"ghost\",\n",
+  "desc": "revisión: «Marcar todos» desmarca (lo que creías fuera se publicaría)",
+  "tests": [
+   "-f",
+   "tests.test_ui_review"
+  ]
+ },
+ {
+  "file": "gitpush_studio/ui/dialogs/review.py",
+  "old": "        for _, var in self.entries:\n            var.set(value)\n",
+  "new": "        for _, var in self.entries:\n            var.set(True)\n",
+  "desc": "revisión: «Desmarcar todos» lo deja todo marcado (lo que quieres subir se queda fuera)",
+  "tests": [
+   "-f",
+   "tests.test_ui_review"
+  ]
+ },
+ {
+  "file": "gitpush_studio/ui/dialogs/review.py",
+  "old": "            self._vars.extend(grupo.entries)\n",
+  "new": "",
+  "desc": "revisión: lo marcado no llega a la respuesta de la ventana (se publicaría todo)",
+  "tests": [
+   "-f",
+   "tests.test_ui_review"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/tower.py",
+  "old": "    orden = [\"--no-optional-locks\", \"status\", \"--porcelain\", \"-z\",\n",
+  "new": "    orden = [\"status\", \"--porcelain\", \"-z\",\n",
+  "desc": "torre: «git status» sin --no-optional-locks (reescribe el índice de tu carpeta)",
+  "tests": [
+   "-f",
+   "tests.test_tower"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/tower.py",
+  "old": "    if project.use_token and token:\n",
+  "new": "    if token:\n",
+  "desc": "torre: el token va a «ls-remote» aunque el perfil no quiera usarlo",
+  "tests": [
+   "-f",
+   "tests.test_tower"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/tower.py",
+  "old": "    entorno = {\"GCM_INTERACTIVE\": \"never\"}\n",
+  "new": "    entorno = {}\n",
+  "desc": "torre: «ls-remote» puede abrir la ventana de credenciales de Git para Windows",
+  "tests": [
+   "-f",
+   "tests.test_tower"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/tower.py",
+  "old": "    return api(\"GET\", path, token, timeout=API_TIMEOUT, retries=0)\n",
+  "new": "    return api(\"POST\", path, token, timeout=API_TIMEOUT, retries=0)\n",
+  "desc": "torre: las consultas a GitHub dejan de ser solo de lectura (GET)",
+  "tests": [
+   "-f",
+   "tests.test_tower"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/tower.py",
+  "old": "    if urllib.parse.urlsplit(url).scheme not in (\"http\", \"https\"):\n        raise ValueError(\"no es una dirección web\")\n",
+  "new": "",
+  "desc": "torre: se abre cualquier dirección como si fuera la web (file://, ftp://…)",
+  "tests": [
+   "-f",
+   "tests.test_tower"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/tower.py",
+  "old": "    secretos = [h for h in hallazgos if h.get(\"kind\") == \"secret\"\n                and h.get(\"confidence\", \"alta\") != \"baja\"]\n",
+  "new": "    secretos = [h for h in hallazgos if h.get(\"kind\") == \"secret\"]\n",
+  "desc": "torre: lo que solo parece un ejemplo cuenta como posible secreto",
+  "tests": [
+   "-f",
+   "tests.test_tower"
+  ]
+ },
+ {
+  "file": "gitpush_studio/core/tower.py",
+  "old": "    if not local or not conocido:\n",
+  "new": "    if not local:\n",
+  "desc": "torre: GitHub por delante con commits que la carpeta no tiene sale como «no se pudo mirar»",
+  "tests": [
+   "-f",
+   "tests.test_tower"
+  ]
  }
 ]

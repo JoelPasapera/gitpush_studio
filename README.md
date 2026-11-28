@@ -7,10 +7,10 @@
 </p>
 
 <p align="center">
-  <img alt="Versión 3.8.1" src="https://img.shields.io/badge/versi%C3%B3n-3.8.1-1f6feb">
+  <img alt="Versión 3.9.1" src="https://img.shields.io/badge/versi%C3%B3n-3.9.1-1f6feb">
   <img alt="Python 3.9 o superior" src="https://img.shields.io/badge/Python-3.9%2B-3776AB?logo=python&amp;logoColor=white">
   <img alt="Windows, macOS y Linux" src="https://img.shields.io/badge/escritorio-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-6e7781">
-  <img alt="1898 pruebas automáticas" src="https://img.shields.io/badge/pruebas-1898-2ea44f">
+  <img alt="2021 pruebas automáticas" src="https://img.shields.io/badge/pruebas-2021-2ea44f">
 </p>
 
 <p align="center">
@@ -39,6 +39,7 @@ una web o una versión) habla con la API de GitHub.
 | Función | En qué consiste |
 |---|---|
 | 🚀 **Publicar con un clic** | Una carpeta, varios perfiles marcados o un lote de carpetas sueltas, cada una a su repositorio. Crea en GitHub los que falten. |
+| 🗼 **Torre de control** | Todos tus proyectos en una pantalla: lo que tienes sin subir, si GitHub va por delante, si tu web responde, si fallaron las pruebas en GitHub y si hay posibles secretos. |
 | 👁 **Ver antes de subir** | Qué se crea, qué cambia y qué se borraría en GitHub, con sus diferencias. Cada archivo tiene su botón para dejarlo fuera. |
 | 🛡 **Revisión de seguridad** | Tokens de GitHub, AWS, Google, Stripe, OpenAI…, llaves privadas, contraseñas en un `.env`, archivos de más de 50 MB. Con nivel de confianza, para no asustarte con ejemplos. |
 | ⏪ **Volver atrás** | Cada publicación es una versión a la que puedes volver; lo que tenías queda en una rama de respaldo. |
@@ -76,13 +77,22 @@ carpetas y zips a la ventana, icono en la bandeja del sistema y arranque con el 
 > ¿No se abre? Haz doble clic en **`GitPushStudio.py`**: es lo mismo, pero con la consola a la
 > vista, y ahí sale el motivo.
 
-**Sin instalar Python.** Cada versión publicada en
-[Releases](../../releases) con una etiqueta `v…` lleva `GitPush-Studio-windows.zip`:
-descomprímelo y abre **`GitPush Studio.exe`**. Git sigue haciendo falta, porque la aplicación lo
-usa para todo lo que tiene que ver con repositorios. Ese `.exe` se construye solo, y solo si las
-pruebas pasan en Windows.
+**Sin instalar Python.** Cada versión publicada en [Releases](../../releases) con una etiqueta
+`v…` trae el programa ya hecho para los tres sistemas:
+
+| Sistema | Descarga | Qué abrir |
+|---|---|---|
+| Windows | `GitPush-Studio-windows.zip` | **`GitPush Studio.exe`**, dentro de la carpeta |
+| macOS (Mac con chip de Apple, M1 o posterior) | `GitPush-Studio-macos.zip` | **`GitPush Studio.app`**. La primera vez macOS la bloquea porque no está firmada: ábrela desde *Ajustes del Sistema → Privacidad y seguridad → Abrir igualmente* |
+| Linux | `GitPush-Studio-linux.tar.gz` | **`GitPush Studio`**, dentro de la carpeta (Ubuntu 22.04 o más nuevo, y las distribuciones de esa época en adelante) |
+
+Git sigue haciendo falta, porque la aplicación lo usa para todo lo que tiene que ver con
+repositorios. Los tres se construyen solos, y cada uno solo si las pruebas pasan en su sistema.
+Para hacerlo tú mismo: `pip install pyinstaller` y `python tools/construir_exe.py`.
 
 ### En macOS y Linux
+
+Con el programa ya hecho de la tabla de arriba no hace falta nada más. Desde el código:
 
 ```
 python3 -m pip install customtkinter
@@ -106,11 +116,13 @@ guardado: la próxima vez basta con hacer clic en su nombre, en la lista de la i
 ### 2. Pulsa «🚀 Publicar en GitHub»
 
 Lo primero es la revisión de seguridad. Si algo parece un secreto o pesa demasiado, te lo enseña
-con el motivo y decides: dejarlo fuera de GitHub (sin borrarlo de tu equipo) o seguir.
+con el motivo y decides: dejarlo fuera de GitHub (sin borrarlo de tu equipo) o seguir. Lo que
+solo parece un ejemplo viene sin marcar, y con «Marcar todos» o «Desmarcar todos» decides de
+una vez sobre un grupo entero.
 
 <p align="center">
   <img src="docs/capturas/04-revision-de-seguridad.png" width="560"
-       alt="Revisión antes de publicar: un vídeo de 62 MB, un token de GitHub dentro de js/config.js, una llave SSH y un credentials.json, todos marcados para dejarlos fuera">
+       alt="Revisión antes de publicar: un vídeo de 62 MB y cuatro posibles secretos (un token de GitHub en js/config.js, una llave SSH, un credentials.json y una contraseña de ejemplo sin marcar), con los botones «Marcar todos» y «Desmarcar todos»">
 </p>
 
 ### 3. Mira qué va a cambiar
@@ -140,6 +152,20 @@ comprobar que git está instalado a subir a GitHub; al terminar, el indicador de
 
 Casi todas están en la barra lateral, bajo **Herramientas**; «🌍 Publicar como web…» y
 «🌿 Ramas…» están junto al repositorio, en el formulario, igual que la auto-publicación.
+
+### 🗼 Torre de control
+
+Todos tus proyectos en una sola pantalla, para ver de un vistazo qué tienes a medias: lo que
+está sin subir, si GitHub va por delante (alguien publicó desde otro equipo o desde la web), si
+tu web de GitHub Pages responde, cómo acabaron las pruebas en GitHub y si la revisión de
+seguridad encontraría algo. Pulsa una celda y abajo te dice qué pasa y qué hacer, con el enlace
+para verlo; «Abrir» carga ese proyecto en el formulario. Solo mira: no cambia nada, ni en tus
+carpetas (tampoco en su `.git`) ni en GitHub.
+
+<p align="center">
+  <img src="docs/capturas/10-torre-de-control.png" width="860"
+       alt="Torre de control con cuatro proyectos: uno con un posible secreto y las pruebas en marcha, otro con su web respondiendo, otro con GitHub por delante y las pruebas fallando, y uno que nunca se ha publicado">
+</p>
 
 ### 🚀🚀 Publicar varios proyectos a la vez
 
@@ -199,7 +225,7 @@ Studio analizándose a sí mismo:
 
 <p align="center">
   <img src="docs/capturas/09-informe-del-proyecto.png" width="760"
-       alt="Informe HTML del análisis de GitPush Studio: 54.447 líneas de código propio, 15 % de comentarios, 216 archivos, y la composición por lenguajes">
+       alt="Informe HTML del análisis de GitPush Studio: 56.984 líneas de código propio, 15 % de comentarios, 224 archivos, y la composición por lenguajes">
 </p>
 
 ### Y el resto
@@ -238,7 +264,7 @@ Studio analizándose a sí mismo:
 
 ## Calidad
 
-- **1898 pruebas automáticas** que se ejecutan con cada cambio en Windows y en Linux, con Python
+- **2021 pruebas automáticas** que se ejecutan con cada cambio en Windows y en Linux, con Python
   3.9 y con el más reciente, y con la configuración de git de un equipo recién instalado y con
   la de Git para Windows.
 - Las pruebas de seguridad comparan una **foto completa de la carpeta y del remoto** antes y
@@ -246,7 +272,7 @@ Studio analizándose a sí mismo:
 - **Pruebas de mutación**: el código que borra, sobrescribe o decide qué se publica se rompe a
   propósito, rotura a rotura, para comprobar que alguna prueba lo nota. De las 3103 roturas
   automáticas se detectan 3016; las 87 restantes no cambian nada (cada una con su motivo
-  escrito) y ninguna pasa desapercibida. Las 368 escritas a mano, también detectadas.
+  escrito) y ninguna pasa desapercibida. Las 378 escritas a mano, también detectadas.
 - Esas zonas delicadas (24 archivos) se exigen **ejecutadas enteras** por las pruebas, y un
   fuzzing propio ataca todo lo que lee datos de fuera.
 
@@ -273,7 +299,7 @@ gitpush_studio/
 ├── cli.py      lo mismo, desde la terminal
 └── informe/    la plantilla del informe HTML
 tests/          las pruebas
-tools/          revisión estática, cobertura, mutaciones, rendimiento y el .exe
+tools/          revisión estática, cobertura, mutaciones, rendimiento y los binarios
 docs/           la guía detallada y las capturas
 ```
 
@@ -290,16 +316,17 @@ python -m gitpush_studio.cli pack ./mi-app --for-ai --redact   # el TXT para una
 python -m gitpush_studio.cli apply-zip ./mi-app Descargas/mi-app_2.0.zip --dry-run --diff
 python -m gitpush_studio.cli analyze ./mi-app --html informe.html
 python -m gitpush_studio.cli versions ./mi-app
+python -m gitpush_studio.cli tower                            # la torre de control
 ```
 
 Todas las órdenes y sus opciones, en la [guía detallada](docs/GUIA.md#ejecutar-y-comprobar).
 
-## Novedades de la 3.8.1
+## Novedades de la 3.9.1
 
-**El README enseña la aplicación**: capturas, cómo abrirla y cómo se usa. Y se corrigen tres
-detalles de la interfaz que se veían mal: casillas que se cortaban en la vista previa, «Generar
-TXT» recortado y un «1 nuevos» en el resumen del zip. Lo de cada versión, en el
-[historial de cambios](CHANGELOG.md).
+**El programa listo para Windows, macOS y Linux** en cada versión publicada. Al publicar una
+etiqueta `v…` (por ejemplo con «🏷 Publicar versión»), GitHub prueba el código en los tres
+sistemas y adjunta a la versión el programa de cada uno, que funciona sin tener Python. Lo de
+cada versión (como la torre de control de la 3.9.0), en el [historial de cambios](CHANGELOG.md).
 
 ## Documentación
 

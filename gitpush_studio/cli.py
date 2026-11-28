@@ -13,6 +13,7 @@
     python -m gitpush_studio.cli issues-txt USUARIO/REPO [-o SALIDA.txt] [--mentions] [--no-commits] [--redact] [--utc] [--workers N] [--no-graphql]
     python -m gitpush_studio.cli why RUTA ARCHIVO [--ignore PATRÓN …]
     python -m gitpush_studio.cli status RUTA
+    python -m gitpush_studio.cli tower [--offline] [--token T]
     python -m gitpush_studio.cli licencias
     python -m gitpush_studio.cli pull RUTA --url URL [--branch] [--mode merge|mirror] [--yes]
     python -m gitpush_studio.cli versions RUTA
@@ -36,7 +37,7 @@ import threading
 from pathlib import Path
 
 from . import APP_NAME, APP_VERSION
-from .core import diff, history, licenses, release, remotes, sync
+from .core import diff, history, licenses, release, remotes, sync, tower
 from .core.apply_txt import (STATUS_MODIFIED, STATUS_NEW, apply_plan,
                              describe, plan_apply)
 from .core import apply_zip as zips
@@ -633,6 +634,67 @@ def cmd_status(a):
     return 1 if dirty else 0
 
 
+def _tower_lines(projects, results, checks):
+    """La torre de control como líneas para la terminal: cada proyecto
+    con lo peor que tiene delante, una línea por comprobación (con su
+    enlace, si lo hay) y, debajo de lo que merece atención, qué hacer."""
+    lineas = []
+    for proyecto in projects:
+        suyo = results.get(proyecto.key, {})
+        icono = tower.LEVEL_ICONS[tower.worst_level(suyo)]
+        lineas.append(f"{icono} {proyecto.name}   {proyecto.folder}")
+        for comprobacion in checks:
+            resultado = suyo.get(comprobacion)
+            if resultado is None:
+                lineas.append(f"    {tower.CHECK_TITLES[comprobacion]:<10} "
+                              "… sin terminar")
+                continue
+            linea = (f"    {tower.CHECK_TITLES[comprobacion]:<10} "
+                     f"{tower.LEVEL_ICONS[resultado.level]} {resultado.text}")
+            if resultado.url:
+                linea += f"   {resultado.url}"
+            lineas.append(linea)
+            if resultado.level in (tower.WARN, tower.ERROR, tower.UNKNOWN) \
+                    and resultado.detail:
+                lineas.append(f"{'':15}{resultado.detail}")
+        lineas.append("")
+    lineas.append(tower.summary_text(tower.summarize(projects, results)))
+    return lineas
+
+
+def cmd_tower(a):
+    """La torre de control: el estado de todos los proyectos (los
+    perfiles y la lista de «Publicar varias carpetas»). Solo mira. Sale
+    con 1 si algo merece atención, con 0 si todo está al día y con 2 si
+    no hay proyectos."""
+    config, _ = load_config()
+    proyectos = tower.projects_from_config(config)
+    if not proyectos:
+        print("No hay proyectos que mirar: guarda un perfil en la app o "
+              "usa «Publicar varias carpetas».")
+        return 2
+    comprobaciones = tuple(c for c in tower.CHECKS
+                           if not (a.offline and c in tower.NETWORK_CHECKS))
+    resultados = {}
+    candado = threading.Lock()
+
+    def anotar(clave, comprobacion, resultado):
+        with candado:
+            resultados.setdefault(clave, {})[comprobacion] = resultado
+
+    pasada = tower.TowerRun(proyectos, token=_token(a),
+                            checks=comprobaciones)
+    print(f"Mirando {len(proyectos)} proyecto(s)…", flush=True)
+    try:
+        pasada.run(anotar)
+    except KeyboardInterrupt:
+        pasada.stop()
+        print("Detenido: lo que falta sale como «sin terminar».")
+    for linea in _tower_lines(proyectos, resultados, comprobaciones):
+        print(linea)
+    return 1 if tower.needs_attention(resultados) else 0
+
+
 def _identity(a):
     return (a.user, a.email) if getattr(a, "user", None) and \
         getattr(a, "email", None) else None
@@ -962,6 +1024,15 @@ def build_parser():
     stt = sub.add_parser("status", help="¿hay cambios sin publicar?")
     stt.add_argument("folder")
     stt.set_defaults(fn=cmd_status)
+
+    tw = sub.add_parser("tower", help="torre de control: el estado de "
+                                      "todos tus proyectos (solo mira)")
+    tw.add_argument("--offline", action="store_true",
+                    help="solo lo de tu equipo, sin consultar GitHub")
+    tw.add_argument("--token", default="",
+                    help="token de GitHub (por defecto, GITHUB_TOKEN o el "
+                         "guardado)")
+    tw.set_defaults(fn=cmd_tower)
 
     pl = sub.add_parser("pull", help="traer cambios de GitHub a la carpeta")
     pl.add_argument("folder")
