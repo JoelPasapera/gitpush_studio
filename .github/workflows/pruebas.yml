@@ -1,0 +1,148 @@
+# Las pruebas, en cada cambio y en los sistemas donde se usa la aplicación.
+#
+# Si algo falla aquí, el cambio no está bien: ningún paso lleva
+# «continue-on-error». Se comprueba:
+#
+#   · lo estático: nombres sin definir, importaciones que sobran, sintaxis
+#     que Python 3.9 no entiende, caracteres invisibles…;
+#   · la suite entera en Windows y en Linux, con el Python más antiguo
+#     admitido (3.9) y con el más reciente;
+#   · con la configuración de git «limpia» (un equipo recién instalado:
+#     sin identidad, sin ajustes de nadie) y con la que trae Git para
+#     Windows (finales de línea convertidos, sin enlaces simbólicos…);
+#   · que las pruebas ejecutan ENTERAS las zonas delicadas del código (lo
+#     que borra o sobrescribe archivos, y lo que decide qué se publica);
+#   · que el lote de mutaciones sigue correspondiendo al código.
+#
+# macOS y las pruebas de mutación (que tardan) se lanzan a mano desde la
+# pestaña «Actions», o solas al publicar una etiqueta «v…».
+name: Pruebas
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+    paths-ignore: ["**.md"]
+  pull_request:
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+    inputs:
+      macos:
+        description: "Probar también en macOS"
+        type: boolean
+        default: false
+      mutaciones:
+        description: "Ejecutar las pruebas de mutación (tardan)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pruebas-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  estatico:
+    name: Revisión estática
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Nombres, importaciones, sintaxis de Python 3.9, caracteres invisibles
+        run: python tools/estatico.py
+      - name: El lote de mutaciones sigue correspondiendo al código
+        run: python tools/mutaciones.py --comprobar
+
+  pruebas:
+    name: ${{ matrix.sistema }} · Python ${{ matrix.python }} · git «${{ matrix.git }}»
+    runs-on: ${{ matrix.sistema }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {sistema: windows-latest, python: "3.13", git: windows}
+          - {sistema: windows-latest, python: "3.9", git: limpio}
+          - {sistema: ubuntu-latest, python: "3.9", git: windows}
+    env:
+      GITPUSH_PRUEBAS_GIT: ${{ matrix.git }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      # Las pruebas no necesitan instalar nada: el núcleo solo usa la
+      # biblioteca estándar y la interfaz se prueba con un sustituto.
+      - name: Versiones
+        run: |
+          python --version
+          git --version
+      - name: Pruebas
+        run: python -m unittest discover -s tests -t .
+
+  zonas:
+    name: ubuntu-latest · Python 3.13 · git «limpio» · zonas delicadas
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Versiones
+        run: |
+          python --version
+          git --version
+      # Ejecuta la suite entera (falla si falla una prueba) y, además,
+      # exige que pase por todas las líneas de las zonas delicadas.
+      - name: Pruebas, y que ejecutan enteras las zonas delicadas
+        run: python tools/cobertura.py --zonas
+
+  macos:
+    name: macos-latest · Python 3.13
+    if: >-
+      startsWith(github.ref, 'refs/tags/') ||
+      (github.event_name == 'workflow_dispatch' && inputs.macos)
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Pruebas
+        run: python -m unittest discover -s tests -t .
+
+  mutaciones:
+    name: Pruebas de mutación
+    if: github.event_name == 'workflow_dispatch' && inputs.mutaciones
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: El lote escrito a mano
+        run: python tools/mutaciones.py
+      # En dos pasadas con el mismo diario: primero hasta 40 pruebas por
+      # rotura (rápido: la mayoría se detecta ahí) y después, solo con
+      # las que sobrevivieron, todas las pruebas que pasan por la línea.
+      # Lo que sobreviva a la segunda es lo que cuenta (y hace fallar).
+      - name: Las automáticas, sobre las zonas delicadas
+        run: |
+          python tools/mutaciones_auto.py --diario mutaciones.jsonl || echo "Las que sobreviven se repiten ahora con todas las pruebas."
+          python tools/mutaciones_auto.py --diario mutaciones.jsonl --tope 0 --json mutaciones.json
+      - name: Las aceptadas como equivalentes siguen dando igual
+        run: python tools/mutaciones_auto.py --revisar-aceptadas
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mutaciones
+          path: mutaciones.json
+          if-no-files-found: ignore
